@@ -261,7 +261,7 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
             yy=b+ph*k/3;c.setStrokeColor(colors.HexColor('#39434c'));c.line(l,yy,l+pw,yy);txt(x+3,yy-2,f'{lo+(hi-lo)*k/3:.1f}',6,grey)
         dates=list(q.Date); span=max(1,(dates[-1]-dates[0]).days)
         for j,m in enumerate(ms):
-            col=orange if str(m).lower().endswith('right') or j==0 else white
+            col=white if str(m).lower().endswith('left') else orange
             c.setStrokeColor(colors.HexColor(col));c.setFillColor(colors.HexColor(col));c.setLineWidth(1.5)
             prev=None
             for _,row in q.iterrows():
@@ -336,14 +336,19 @@ def show(frame):
         styled=styled.apply(lambda row:['background-color:#75401e;color:white' if pd.notna(row.Z) and abs(row.Z)>=1.5 else '' for _ in row],axis=1)
     st.dataframe(styled,hide_index=True,use_container_width=True,height=min(620,38+35*len(display)))
     st.download_button('Download PDF report',pdf(display),'load_response_'+page.lower().replace(' ','_')+'.pdf','application/pdf')
-if page in ['Overview','Longitudinal Trends']:
+if page in ['Overview','Longitudinal Trends','Squad Monitoring','Player Analysis']:
     with st.expander('Full Squad Longitudinal Report',expanded=True):
         st.caption('Squad overview followed by individual test trends and slump findings for every player, through the selected review date.')
+        import hashlib
+        report_key=(hashlib.sha256(f.getvalue()).hexdigest(),str(day))
         if st.button('Generate full squad PDF',key='generate_full_squad'):
-            with st.spinner('Building squad report...'):
-                st.session_state['full_squad_pdf']=full_squad_pdf(daily,d,metrics,day,logo)
-                st.session_state['full_squad_key']=(f.file_id,str(day))
-        if st.session_state.get('full_squad_key')==(f.file_id,str(day)):
+            try:
+                with st.spinner('Building squad report...'):
+                    st.session_state['full_squad_pdf']=full_squad_pdf(daily,d,metrics,day,logo)
+                    st.session_state['full_squad_key']=report_key
+            except Exception as exc:
+                st.error('Report generation failed: '+str(exc))
+        if st.session_state.get('full_squad_key')==report_key:
             st.download_button('Download Full Squad Longitudinal Report',st.session_state['full_squad_pdf'],'SCFC_Full_Squad_Longitudinal.pdf','application/pdf')
 if page=='Overview':
     st.subheader('Daily monitoring overview')
