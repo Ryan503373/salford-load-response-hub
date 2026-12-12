@@ -1,4 +1,4 @@
-import io, hmac
+import io
 import pandas as pd
 import streamlit as st
 import altair as alt
@@ -9,10 +9,6 @@ from reportlab.lib.styles import ParagraphStyle
 from xml.sax.saxutils import escape
 st.set_page_config(page_title='Salford City FC | Load Response',layout='wide')
 st.title('SALFORD CITY FC | Load Response Hub')
-password=st.secrets.get('STAFF_PASSWORD','')
-if not password:
-    st.error('Configure STAFF_PASSWORD in Streamlit secrets before use.'); st.stop()
-if not hmac.compare_digest(st.text_input('Staff password',type='password'),str(password)): st.stop()
 @st.cache_data
 def load(data):
     d=pd.read_excel(io.BytesIO(data),sheet_name='Raw Data',header=1)
