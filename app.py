@@ -8,18 +8,153 @@ from reportlab.lib.pagesizes import landscape,A4
 from reportlab.lib.styles import ParagraphStyle
 from xml.sax.saxutils import escape
 st.set_page_config(page_title='Salford City FC | Load Response',layout='wide')
+from urllib.request import urlopen
+@st.cache_data(show_spinner=False)
+def club_badge():
+    try:
+        with urlopen('https://raw.githubusercontent.com/Ryan503373/salford-performance-hub/main/assets/salford_logo_transparent.png',timeout=4) as response:
+            return response.read(1000000)
+    except Exception:
+        return None
 st.markdown("""<style>
-.block-container {padding-top: 2.5rem; max-width: 1500px;}
-[data-testid="stSidebar"] {background:#181e24;}
-[data-testid="stMetric"] {border-left:3px solid #ff913d;padding:10px 16px;background:#181e24;border-radius:5px;}
-h1,h2,h3 {letter-spacing:-0.025em;}
-[data-testid="stDownloadButton"] button {border-color:#ff913d;}
+    .stApp {background:#0d1117;color:#f4f5f7;}
+    [data-testid="stSidebar"] {background:#151c25;border-right:1px solid #293343;}
+    /* Page controls first, navigation next, shared settings last. */
+    [data-testid="stSidebarContent"] {display:flex;flex-direction:column;}
+    [data-testid="stSidebarHeader"] {order:0;}
+    [data-testid="stSidebarUserContent"] {order:1;}
+    [data-testid="stLayoutWrapper"]:has(> .st-key-report_navigation),
+    .st-key-report_navigation {order:90;}
+    .st-key-report_navigation [data-testid="stPageLink"] {
+        background:transparent;border:0;padding:0;
+    }
+    .st-key-report_navigation h3 {font-size:16px;color:#ff9a50 !important;}
+
+    [data-testid="stSidebarUserContent"] > [data-testid="stVerticalBlock"] {
+        display:flex;flex-direction:column;
+    }
+    [data-testid="stLayoutWrapper"]:has(> .st-key-shared_workbook_admin),
+    .st-key-shared_workbook_admin {order:100;}
+    [data-testid="stLayoutWrapper"]:has(> .st-key-shared_workbook_status),
+    .st-key-shared_workbook_status {order:101;}
+    [data-testid="stLayoutWrapper"]:has(> .st-key-shared_squad_controls),
+    .st-key-shared_squad_controls {order:102;}
+    /* Spacious navigation cards, scoped to navigation so admin controls stay compact. */
+    .st-key-report_navigation {padding:1rem .65rem .8rem;}
+    .st-key-report_navigation ul {padding-left:0;padding-right:0;}
+    .st-key-report_navigation li {margin:5px 0;}
+    .st-key-report_navigation a {
+        display:flex;align-items:center;gap:12px;min-height:52px;
+        width:100%;box-sizing:border-box;padding:12px 14px;
+        border:1px solid #2c3b4d;border-radius:11px;background:#1b2633;
+        color:#e6edf5;text-decoration:none;transition:background .15s,border-color .15s;
+    }
+    .st-key-report_navigation a span {font-size:15px;font-weight:600;line-height:1.35;}
+    .st-key-report_navigation a span:not([data-testid="stIconMaterial"]) {
+        white-space:normal;overflow:visible;text-overflow:clip;
+    }
+    .st-key-report_navigation a [data-testid="stIconMaterial"],
+    .st-key-report_navigation a [data-testid="stIconEmoji"] {
+        font-size:28px !important;min-width:30px;width:30px;height:30px;
+        line-height:30px;flex-shrink:0;color:#ff9a50;
+    }
+    .st-key-report_navigation a:hover {background:#27364a;border-color:#ff9a50;}
+    .st-key-report_navigation a[aria-current="page"],
+    .st-key-report_navigation a[aria-disabled="true"] {
+        background:#433021;border-color:#ff913d;box-shadow:inset 4px 0 0 #ff913d;color:#fff;
+    }
+    .st-key-report_navigation a:focus-visible {outline:2px solid #ffb77f;outline-offset:3px;}
+    [data-testid="stSidebarNavSectionHeader"] {
+        color:#ff9a50;font-size:12px;font-weight:800;letter-spacing:.06em;
+        text-transform:uppercase;margin-top:20px;padding:10px 8px 5px;
+    }
+    [data-testid="stSidebarNavItems"] {max-height:none;overflow:visible;}
+    @media (prefers-reduced-motion: reduce) {
+        .st-key-report_navigation a {transition:none;}
+    }
+    [data-testid="stHeader"] {background:rgba(13,17,23,.94);}
+    .block-container {padding-top:2.5rem;padding-bottom:3rem;max-width:1600px;}
+    h1,h2,h3 {color:#f4f5f7 !important;letter-spacing:-.025em;}
+    h1 {font-size:2.4rem !important;}
+    [data-testid="stCaptionContainer"] {color:#aab6c6;}
+    [data-testid="stVerticalBlockBorderWrapper"] {border-radius:16px;}
+    [data-testid="stMetric"] {background:#151e29;border:1px solid #293748;border-radius:12px;padding:16px;}
+    [data-testid="stMetricLabel"] {color:#aab6c6;}
+    [data-testid="stMetricValue"] {color:#f4f5f7;font-size:1.7rem;}
+    [data-testid="stPageLink"] {background:#202d3c;border:1px solid #3d5169;border-radius:9px;padding:4px 10px;}
+    [data-testid="stPageLink"]:hover {background:#334153;border-color:#ff831e;}
+    button[kind="primary"] {background:#ed7822;color:#10151b;border:0;}
+    .welcome-eyebrow {color:#ff9a50;font-size:12px;font-weight:700;letter-spacing:.16em;margin:8px 0 12px;}
+    .welcome-intro {color:#b8c4d4;font-size:17px;max-width:780px;line-height:1.6;margin-bottom:24px;}
+    .report-description {color:#b8c4d4;line-height:1.6;min-height:54px;}
+    .report-tag {color:#ff9a50;font-size:11px;font-weight:700;letter-spacing:.1em;margin-bottom:10px;}
+    .card{background:#151c25;border:1px solid #39434c;border-radius:12px;padding:18px;text-align:center;min-height:160px;}
+    .muted{color:#adb5bf;font-size:13px;}
+    
+    .st-key-home_page_grid [data-testid="stPageLink"] {
+        background:transparent;border:0;border-radius:0;box-shadow:none;
+        padding:0;overflow:hidden;
+    }
+    .st-key-home_page_grid [data-testid="stPageLink"] a {
+        display:grid;grid-template-rows:112px auto;justify-items:center;align-content:center;
+        row-gap:20px;min-height:240px;width:100%;padding:24px 18px;
+        box-sizing:border-box;text-align:center;text-decoration:none;
+        background:transparent !important;border:0;box-shadow:none;
+    }
+    .st-key-home_page_grid [data-testid="stPageLink"] a > :first-child {
+        width:112px !important;height:112px !important;min-height:112px;
+        display:flex;align-items:center;justify-content:center;
+    }
+    .st-key-home_page_grid [data-testid="stIconMaterial"] {
+        font-size:96px !important;line-height:112px !important;
+        width:112px !important;height:112px !important;flex-shrink:0;
+        display:flex;align-items:center;justify-content:center;color:#ff913d;
+    }
+    .st-key-home_page_grid [data-testid="stPageLink"] p {
+        font-size:19px;font-weight:650;line-height:1.4;color:#f4f5f7;
+        white-space:normal;text-align:center;margin:0;
+    }
+    .st-key-home_page_grid [data-testid="stPageLink"]:hover,
+    .st-key-home_page_grid [data-testid="stPageLink"] a:hover {
+        background:transparent !important;border:0;box-shadow:none;
+    }
+    .st-key-home_page_grid [data-testid="stPageLink"] a:hover p,
+    .st-key-home_page_grid [data-testid="stPageLink"] a:focus-visible p {color:#ff913d;}
+    .st-key-home_page_grid [data-testid="stPageLink"] a:hover [data-testid="stIconMaterial"],
+    .st-key-home_page_grid [data-testid="stPageLink"] a:focus-visible [data-testid="stIconMaterial"] {color:#ffffff !important;}
+    .st-key-home_page_grid [data-testid="stPageLink"] a:focus-visible {
+        outline:3px solid #ffb77f;outline-offset:-4px;border-radius:18px;
+    }
+    @media (max-width:640px) {
+        .st-key-home_page_grid [data-testid="stPageLink"] a {min-height:220px;}
+    }
+    
+.st-key-report_navigation button {min-height:46px;width:100%;justify-content:flex-start;background:#1b2633;border:1px solid #2c3b4d;color:#e6edf5;}
+.st-key-report_navigation button[kind="primary"] {background:#433021;border-color:#ff913d;box-shadow:inset 4px 0 #ff913d;color:white;}
+.st-key-report_navigation button [data-testid="stIconMaterial"] {color:#ff913d;font-size:24px;}
+.st-key-home_page_grid button {background:transparent!important;border:0!important;box-shadow:none!important;}
+.st-key-home_page_grid button:hover {color:#ff913d!important;}
+.st-key-home_page_grid [class*="st-key-launch_icon_"] button {min-height:105px;}
+.st-key-home_page_grid [class*="st-key-launch_icon_"] [data-testid="stIconMaterial"] {font-size:85px!important;color:#ff913d!important;line-height:1.2;}
+.st-key-home_page_grid button p {font-size:17px;font-weight:650;}
 </style>""",unsafe_allow_html=True)
-st.sidebar.markdown("### SALFORD CITY FC")
-st.sidebar.caption("PERFORMANCE DEPARTMENT")
-st.markdown("**:orange[PERFORMANCE DEPARTMENT] · PHYSICAL MONITORING**")
-st.title('Load Response Hub')
-st.caption('Individual response • Historical baselines • Squad monitoring')
+logo=club_badge()
+a,b=st.columns([1,10])
+with a:
+    if logo: st.image(logo,width=88)
+with b:
+    st.markdown('<div class="welcome-eyebrow">SALFORD CITY FC / PERFORMANCE DEPARTMENT</div>',unsafe_allow_html=True)
+    st.title('Load Response Hub')
+st.divider()
+pages={'Welcome':'home','Overview':'dashboard','Post-Match Response':'monitor_heart','Squad Monitoring':'groups','Player Analysis':'person_search','Longitudinal Trends':'timeline','Left v Right':'compare_arrows'}
+if 'load_page' not in st.session_state: st.session_state.load_page='Welcome'
+def go(p): st.session_state.load_page=p
+with st.sidebar.container(key='report_navigation'):
+    for section, names in [('',['Welcome']),('Monitoring',['Overview','Post-Match Response','Squad Monitoring']),('Player Analysis',['Player Analysis','Longitudinal Trends','Left v Right'])]:
+        if section: st.subheader(section)
+        for p in names:
+            st.button(p,icon=':material/'+pages[p]+':',key='nav_'+p,use_container_width=True,type='primary' if st.session_state.load_page==p else 'secondary',on_click=go,args=(p,))
+page=st.session_state.load_page
 @st.cache_data
 def load(data):
     d=pd.read_excel(io.BytesIO(data),sheet_name='Raw Data',header=1)
@@ -28,12 +163,22 @@ def load(data):
     metrics=[c for c in d.columns[4:] if not c.startswith('Slump')]
     for c in metrics: d[c]=pd.to_numeric(d[c],errors='coerce')
     return d,metrics
+st.sidebar.divider()
 f=st.sidebar.file_uploader('Load response workbook',type=['xlsx'])
+if page=='Welcome':
+    with st.container(key='home_page_grid'):
+        for section,names in [('Monitoring',['Overview','Post-Match Response','Squad Monitoring']),('Player Analysis',['Player Analysis','Longitudinal Trends','Left v Right'])]:
+            st.subheader(section)
+            for col,p in zip(st.columns(3),names):
+                with col:
+                    st.button(' ',icon=':material/'+pages[p]+':',key='launch_icon_'+p,use_container_width=True,on_click=go,args=(p,))
+                    st.button(p,key='launch_label_'+p,use_container_width=True,on_click=go,args=(p,))
+    if f is None: st.info('Upload your load response workbook in the sidebar to begin.')
+    st.stop()
 if f is None: st.info('Upload your SCFC Load Response workbook to begin.'); st.stop()
 try: d,metrics=load(f.getvalue())
 except Exception as e: st.error('Unable to read workbook: '+str(e)); st.stop()
 if d.empty: st.warning('No valid records'); st.stop()
-page=st.sidebar.radio('Navigation',['Overview','Post-Match Response','Player Analysis','Longitudinal Trends','Left v Right','Squad Monitoring'],format_func=lambda p: {'Overview':'⌂  Overview','Post-Match Response':'◷  Post-Match Response','Player Analysis':'◎  Player Analysis','Longitudinal Trends':'↗  Longitudinal Trends','Left v Right':'↔  Left v Right','Squad Monitoring':'▦  Squad Monitoring'}[p])
 day=st.sidebar.selectbox('Review date',sorted(d.Date.unique(),reverse=True),format_func=lambda x:pd.Timestamp(x).strftime('%d %b %Y'))
 player=st.sidebar.selectbox('Player',sorted(d.Name.unique()))
 metric=st.sidebar.selectbox('Test',metrics)
@@ -49,6 +194,7 @@ for _,r in current.iterrows():
 review=pd.DataFrame(rows,columns=['Player','Test','Current','Average','Change','Z','Baseline dates'])
 review['Status']=review.Z.map(lambda z: 'Insufficient baseline' if pd.isna(z) else ('Review' if abs(z)>=1.5 else 'Within threshold'))
 fixtures=d.loc[d.Date==day,'Game'].dropna().astype(str).unique() if 'Game' in d else []
+st.header(page)
 st.markdown("**"+pd.Timestamp(day).strftime('%d %B %Y')+"**"+(" · "+ " / ".join(fixtures) if len(fixtures) else ""))
 def summary(frame):
     a,b,c,e=st.columns(4)
@@ -67,13 +213,13 @@ def zchart(frame):
     st.altair_chart((bars+rules).properties(height=max(260,len(q)*30)),use_container_width=True)
 def pdf(frame):
     out=io.BytesIO(); doc=SimpleDocTemplate(out,pagesize=landscape(A4)); sty=ParagraphStyle('body',fontSize=8,leading=10,textColor=colors.white); head=ParagraphStyle('head',fontSize=20,leading=25,textColor=colors.HexColor('#ff913d'))
-    data=[list(frame.columns)]+frame.round(2).fillna('—').astype(str).values.tolist(); t=Table([[Paragraph(escape(str(v)),sty) for v in row] for row in data],repeatRows=1); t.setStyle(TableStyle([('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),7),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#26313b')),('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.HexColor('#181e24'),colors.HexColor('#222a32')]),('LINEBELOW',(0,0),(-1,0),1,colors.HexColor('#ff913d'))]))
+    data=[list(frame.columns)]+frame.round(2).fillna('—').astype(str).values.tolist(); t=Table([[Paragraph(escape(str(v)),sty) for v in row] for row in data],repeatRows=1); t.setStyle(TableStyle([('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),7),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#26313b')),('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.HexColor('#151c25'),colors.HexColor('#222a32')]),('LINEBELOW',(0,0),(-1,0),1,colors.HexColor('#ff913d'))]))
     if 'Z' in frame:
         for i,z in enumerate(frame.Z,1):
             if pd.notna(z) and abs(z)>=1.5:
                 t.setStyle(TableStyle([('BACKGROUND',(0,i),(-1,i),colors.HexColor('#75401e'))]))
     def bg(c,doc):
-        w,h=doc.pagesize;c.setFillColor(colors.HexColor('#0d1115'));c.rect(0,0,w,h,fill=1,stroke=0);c.setFillColor(colors.white);c.setFont('Helvetica',8);c.drawString(36,20,'CONFIDENTIAL | SALFORD CITY FC PERFORMANCE DEPARTMENT');c.drawRightString(w-36,20,str(doc.page))
+        w,h=doc.pagesize;c.setFillColor(colors.HexColor('#0d1117'));c.rect(0,0,w,h,fill=1,stroke=0);c.setFillColor(colors.white);c.setFont('Helvetica',8);c.drawString(36,20,'CONFIDENTIAL | SALFORD CITY FC PERFORMANCE DEPARTMENT');c.drawRightString(w-36,20,str(doc.page))
     doc.build([Paragraph('SALFORD CITY FC | '+escape(page.upper()),head),Paragraph(escape(pd.Timestamp(day).strftime('%d %B %Y')+' | '+(' / '.join(fixtures) if len(fixtures) else 'Load response')),sty),Spacer(1,12),t],onFirstPage=bg,onLaterPages=bg);return out.getvalue()
 def show(frame):
     if frame.empty:
@@ -97,7 +243,7 @@ if page=='Overview':
     st.markdown('#### Explore the hub')
     st.markdown('**Post-Match Response** · Review all results for the selected date.  \\n**Player Analysis** · Individual response and historical comparison.  \\n**Longitudinal Trends** · Track changes over time.  \\n**Left v Right** · Compare bilateral measures.  \\n**Squad Monitoring** · Identify unusual responses across the squad.')
 elif page in ['Post-Match Response','Squad Monitoring']:
-    st.subheader(page); st.caption('Historical baseline uses earlier testing dates only. |Z| ≥ 1.5 is an unusual response, not an injury prediction.')
+    st.caption('Historical baseline uses earlier testing dates only. |Z| ≥ 1.5 is an unusual response, not an injury prediction.')
     summary(review)
     frame=review if page=='Post-Match Response' else review[review.Z.abs()>=1.5]
     show(frame); st.subheader('Slump findings');st.dataframe(d.loc[d.Date==day,['Name','Game','Slump - Right','Slump - Left']],hide_index=True)
