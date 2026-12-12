@@ -218,6 +218,7 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
             except Exception: pass
         txt(80,H-30,'SALFORD CITY FC / PERFORMANCE DEPARTMENT',10,orange,True)
         txt(80,H-51,title,19,white,True);txt(80,H-65,sub,9,grey)
+        c.setStrokeColor(colors.HexColor('#39434c'));c.rect(18,32,W-36,H-48,fill=0,stroke=1)
         c.setStrokeColor(colors.HexColor(orange));c.line(28,H-78,W-28,H-78)
         txt(28,20,'CONFIDENTIAL | LOAD RESPONSE',8,grey);txt(W-55,20,str(c.getPageNumber()),8,orange)
     def val(v): return '—' if pd.isna(v) else f'{v:.1f}'
@@ -230,20 +231,30 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
         for offset in range(0,len(names),25):
             header('SQUAD OVERVIEW','Latest available result through '+pd.Timestamp(day).strftime('%d %b %Y')+' | — = missing')
             cw=(W-56-125)/max(1,len(ms)); y=H-112
-            txt(30,y,'PLAYER',9,orange,True)
+            c.setFillColor(colors.HexColor('#a64d19'));c.rect(28,y-34,W-56,48,fill=1,stroke=0)
+            txt(32,y,'PLAYER',9,white,True)
             for j,m in enumerate(ms):
                 words=str(m).split(); lines=['']
                 for word in words:
                     if len(lines[-1]+' '+word)>max(8,int(cw/4.5)) and lines[-1]: lines.append(word)
                     else: lines[-1]=(lines[-1]+' '+word).strip()
-                for k,line in enumerate(lines[:4]): txt(155+j*cw,y-k*10,line,7,orange,True)
+                for k,line in enumerate(lines[:4]): txt(155+j*cw,y-k*10,line,7,white,True)
             y-=48
             for i,n in enumerate(names[offset:offset+25]):
                 q=data[data.Name==n]
                 c.setFillColor(colors.HexColor('#151c25' if i%2==0 else '#1b2633'));c.rect(28,y-6,W-56,22,fill=1,stroke=0)
                 txt(32,y,n,8)
-                for j,m in enumerate(ms): txt(155+j*cw,y,val(latest(q,m)),8)
+                for j,m in enumerate(ms):
+                    a=q[m].dropna()
+                    v=latest(q,m)
+                    baseline=a.iloc[:-1]
+                    z=(v-baseline.mean())/baseline.std() if len(baseline)>=3 and baseline.std()>0 else float('nan')
+                    flagged=pd.notna(z) and abs(z)>=1.5
+                    if flagged:
+                        c.setFillColor(colors.HexColor('#75401e'));c.roundRect(153+j*cw,y-4,cw-4,15,3,fill=1,stroke=0)
+                    txt(155+j*cw,y,val(v),9,orange if flagged else white,flagged)
                 y-=24
+            txt(30,48,'Orange cells: |Z| >= 1.5 versus earlier results (minimum 3 dates). Not an injury prediction.',8,orange)
             c.showPage()
     groups={}
     for m in metrics:
@@ -252,7 +263,8 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
     def plot(q,ms,x,y,w,h):
         c.setFillColor(colors.HexColor('#151c25'));c.rect(x,y,w,h,fill=1,stroke=0)
         title=str(ms[0]).rsplit('-',1)[0].strip() if len(ms)>1 else str(ms[0])
-        txt(x+8,y+h-14,title[:55],9,white,True)
+        c.setFillColor(colors.HexColor('#263343'));c.rect(x,y+h-23,w,23,fill=1,stroke=0)
+        txt(x+8,y+h-15,title[:55],10,orange,True)
         allv=q[ms].stack()
         if allv.empty: txt(x+8,y+h/2,'No recorded results',9,grey);return
         lo=float(allv.min());hi=float(allv.max());pad=max((hi-lo)*.12,.5);lo-=pad;hi+=pad
@@ -262,14 +274,14 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
         dates=list(q.Date); span=max(1,(dates[-1]-dates[0]).days)
         for j,m in enumerate(ms):
             col=white if str(m).lower().endswith('left') else orange
-            c.setStrokeColor(colors.HexColor(col));c.setFillColor(colors.HexColor(col));c.setLineWidth(1.5)
+            c.setStrokeColor(colors.HexColor(col));c.setFillColor(colors.HexColor(col));c.setLineWidth(2)
             prev=None
             for _,row in q.iterrows():
                 v=row[m]
                 if pd.isna(v): prev=None;continue
                 xx=l+pw*(row.Date-dates[0]).days/span;yy=b+ph*(float(v)-lo)/(hi-lo)
                 if prev: c.line(*prev,xx,yy)
-                c.circle(xx,yy,2,fill=1,stroke=0);prev=(xx,yy)
+                c.circle(xx,yy,2.5,fill=1,stroke=0);prev=(xx,yy)
             txt(x+8+j*w/max(1,len(ms)),y+5,str(m).split('-')[-1].strip()[:22]+' '+val(latest(q,m)),7,col)
         txt(l,b-11,dates[0].strftime('%d %b'),7,grey);txt(l+pw-30,b-11,dates[-1].strftime('%d %b'),7,grey)
     gs=list(groups.values())
@@ -282,14 +294,16 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
                 x=28+(j%2)*273;y=H-250-(j//2)*163
                 plot(q,ms,x,y,539 if j==4 else 266,150)
             y=H-595
-            txt(28,y,'PERFORMANCE TREND SUMMARY',10,orange,True);y-=15
+            c.setFillColor(colors.HexColor('#a64d19'));c.rect(28,y-5,W-56,19,fill=1,stroke=0)
+            txt(36,y,'PERFORMANCE TREND SUMMARY',10,white,True);y-=22
             for ms in batch:
                 parts=[]
                 for m in ms:
                     a=q[m].dropna(); change=val(a.iloc[-1]-a.iloc[0]) if len(a)>1 else '—'
                     parts.append(str(m).split('-')[-1].strip()+': '+val(latest(q,m))+' (change '+change+')')
                 label=str(ms[0]).rsplit('-',1)[0].strip()
-                txt(28,y,(label+' | '+' / '.join(parts))[:115],8);y-=14
+                c.setFillColor(colors.HexColor('#1b2633'));c.rect(28,y-4,W-56,13,fill=1,stroke=0)
+                txt(34,y,(label+' | '+' / '.join(parts))[:115],8);y-=14
             for side in ['Right','Left']:
                 col='Slump - '+side
                 if col in raw:
