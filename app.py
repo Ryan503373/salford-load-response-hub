@@ -320,11 +320,15 @@ def individual_markers():
         st.info('No tests in this date range.')
         return
     games=match_labels(q.Date,start,end) if labels else {}
-    if labels:
-        st.caption('Every fixture in range is shown. Dots show MD+2 tests, including those from games just before the range. A date alone indicates an unmatched test. Scroll across for more games.')
-    st.caption('Dashed lines and flags use earlier testing dates within the selected range. White = left · Orange = right.')
     face,picture=player_picture(name)
-    header=f'<header><i>{picture}</i><strong>SALFORD CITY FC / PERFORMANCE DEPARTMENT</strong><h2>{escape(name.upper())}</h2>Latest test · {q.Date.iloc[-1]:%d %b %Y} &nbsp; | &nbsp; {len(q)} testing dates</header>'
+    count=len(q)
+    header=f"""<header>
+      <div class="portrait">{picture}</div>
+      <div class="identity"><strong>Salford City FC <em>/</em> Performance Department</strong>
+      <h2>{escape(name.upper())}</h2>
+      <div class="meta">Latest test <b>{q.Date.iloc[-1]:%d %b %Y}</b><em>·</em>{count} testing {'date' if count==1 else 'dates'}</div></div>
+      <div class="legend"><span>Left</span><span>Right</span><span>Prior average</span></div>
+    </header>"""
     groups=[(title,[m for m in cols if marker_name(m)==title]) for title in MARKERS]
     groups=[g for g in groups if g[1]]
     slump=[]
@@ -340,9 +344,6 @@ def individual_markers():
             slump.append(f'<p>Slump {side} history &nbsp; | &nbsp; '+(', '.join(f'{escape(k)} {v}' for k,v in counts.items()) or 'No records')+'</p>')
     css="""<style>
     body{background:#0d1117;color:#aab6c6;font:13px Arial;margin:12px}
-    header{border-bottom:2px solid #ff913d;padding:12px 0 18px;margin-bottom:16px}
-    i{float:left;border-radius:50%;background:#29394b;font:bold 22px/60px Arial;width:60px;text-align:center;margin-right:14px}
-    strong,i{color:#ff913d;letter-spacing:1px} h2{margin:4px 0;color:white}
     section{background:#151e29;border:2px solid #344456}
     .bar{display:grid;grid-template-columns:1fr 1.45fr 1.45fr 80px;align-items:center;background:#233143;
          padding:10px 14px;color:white;font:bold 16px Arial;gap:8px;min-height:26px}
@@ -355,7 +356,32 @@ def individual_markers():
     @media(max-width:940px){small{display:block;margin:4px 0 0;font-size:12px}}
     @media(max-width:600px){.bar{grid-template-columns:1fr 1fr;font-size:14px}.bar b{grid-column:1}.bar span{grid-column:2;grid-row:1;justify-self:end}}
     </style>"""
-    components.html(css+header,height=104)
+    profile_css="""<style>
+    *{box-sizing:border-box}
+    body{margin:0;font:14px Arial,sans-serif;color:#b9c5d4}
+    header{display:flex;align-items:center;gap:18px;padding:16px 20px;background:linear-gradient(105deg,#1c293a,#111923);
+      border:1px solid #334357;border-left:4px solid #ff913d;border-radius:12px}
+    .portrait{flex:0 0 76px;width:76px;height:76px;overflow:hidden;border-radius:50%;
+      border:2px solid #ff913d;background:#29394b;color:#ff913d;text-align:center;font:bold 23px/72px Arial}
+    .portrait img{display:block;width:100%;height:100%;object-fit:cover;object-position:center top}
+    .identity{min-width:0}
+    strong{display:block;color:#ff9b52;text-transform:uppercase;letter-spacing:1.25px;font-size:11px}
+    h2{margin:6px 0;color:#f7f9fc;font-size:24px;line-height:1.1;overflow-wrap:anywhere}
+    em{font-style:normal;padding:0 6px}
+    .meta b{color:#f7f9fc;font-weight:500;margin-left:4px}
+    .legend{display:flex;gap:18px;margin-left:auto;font-size:13px;white-space:nowrap}
+    .legend span:before{content:"";display:inline-block;width:18px;margin:0 7px 4px 0;border-top:3px solid #f4f5f7}
+    .legend span:nth-child(2):before{border-color:#ff913d}
+    .legend span:last-child:before{border-top:2px dashed #aab6c6}
+    @media(max-width:810px){.legend{display:none}}
+    @media(max-width:520px){header{padding:12px 9px;gap:10px}.portrait{flex-basis:56px;width:56px;height:56px;line-height:52px}
+      strong{font-size:9px;letter-spacing:.5px}h2{font-size:18px}.meta{font-size:12px}em{padding:0 2px}}
+    </style>"""
+    components.html(profile_css+header,height=124,scrolling=True)
+    with st.expander('How to read the charts'):
+        st.caption('White shows the left limb and orange shows the right. Dashed lines show each limb’s average across earlier tests in the selected range. Flags compare the latest result with that average.')
+        if labels:
+            st.caption('Dots above opponents show tests taken two days after the game. A date on its own marks an unmatched test. Scroll sideways to see more fixtures.')
     for heading,tests in [('Mobility & Flexibility',MARKERS[:3]),('Hamstring & Hip',MARKERS[3:])]:
         selected=[(t,ms) for t,ms in groups if t in tests]
         if selected:
@@ -896,6 +922,7 @@ else:
         show(side_difference(q, right, left))
     else:
         show(q[['Date']+cols])
+
 
 
 
