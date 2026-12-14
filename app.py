@@ -144,11 +144,11 @@ with b:
     st.markdown('<div class="welcome-eyebrow">SALFORD CITY FC / PERFORMANCE DEPARTMENT</div>',unsafe_allow_html=True)
     st.title('Load Response Hub')
 st.divider()
-pages={'Welcome':'home','Overview':'dashboard','Post-Match Response':'monitor_heart','Squad Monitoring':'groups','Player Analysis':'person_search','Longitudinal Trends':'timeline','Left v Right':'compare_arrows'}
+pages={'Welcome':'home','Overview':'dashboard','Individual Markers':'insights','Post-Match Response':'monitor_heart','Squad Monitoring':'groups','Player Analysis':'person_search','Longitudinal Trends':'timeline','Left v Right':'compare_arrows'}
 if 'load_page' not in st.session_state: st.session_state.load_page='Welcome'
 def go(p): st.session_state.load_page=p
 with st.sidebar.container(key='report_navigation'):
-    for section, names in [('',['Welcome']),('Monitoring',['Overview','Post-Match Response','Squad Monitoring']),('Player Analysis',['Player Analysis','Longitudinal Trends','Left v Right'])]:
+    for section, names in [('',['Welcome']),('Monitoring',['Overview','Individual Markers','Post-Match Response','Squad Monitoring']),('Player Analysis',['Player Analysis','Longitudinal Trends','Left v Right'])]:
         if section: st.subheader(section)
         for p in names:
             st.button(p,icon=':material/'+pages[p]+':',key='nav_'+p,use_container_width=True,type='primary' if st.session_state.load_page==p else 'secondary',on_click=go,args=(p,))
@@ -165,9 +165,9 @@ st.sidebar.divider()
 f=st.sidebar.file_uploader('Load response workbook',type=['xlsx'])
 if page=='Welcome':
     with st.container(key='home_page_grid'):
-        for section,names in [('Monitoring',['Overview','Post-Match Response','Squad Monitoring']),('Player Analysis',['Player Analysis','Longitudinal Trends','Left v Right'])]:
+        for section,names in [('Monitoring',['Overview','Individual Markers','Post-Match Response','Squad Monitoring']),('Player Analysis',['Player Analysis','Longitudinal Trends','Left v Right'])]:
             st.subheader(section)
-            for col,p in zip(st.columns(3),names):
+            for col,p in zip(st.columns(len(names)),names):
                 with col:
                     st.button(' ',icon=':material/'+pages[p]+':',key='launch_icon_'+p,use_container_width=True,on_click=go,args=(p,))
                     st.button(p,key='launch_label_'+p,use_container_width=True,on_click=go,args=(p,))
@@ -177,11 +177,146 @@ if f is None: st.info('Upload your SCFC Load Response workbook to begin.'); st.s
 try: d,metrics=load(f.getvalue())
 except Exception as e: st.error('Unable to read workbook: '+str(e)); st.stop()
 if d.empty: st.warning('No valid records'); st.stop()
+# Aggregate repeated same-day measurements without counting them as independent baseline dates.
+daily=d.groupby(['Name','Date'],as_index=False)[metrics].mean()
+from msk import MARKERS, RULES, marker_name, response_status
+
+@st.cache_data(ttl=1800,show_spinner=False)
+def mens_results(season):
+    return download(season)
+
+def match_labels(dates):
+    from report_assets import ROOT
+    saved=pd.read_csv(ROOT/'fixtures.csv',parse_dates=['date'])
+    games=dict(zip(saved.date,saved.opponent))
+    targets=dates-pd.Timedelta(days=2)
+    for season in sorted({t.year-int(t.month<7) for t in targets}):
+        try:
+            games.update(mens_results(season))
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):
+            pass
+    return [games.get(t,'') for t in targets]
+
+def marker_card(q,title,cols,games,wide):
+    import re
+    def side(m):
+        match=re.search(r'[\s_–-]+(left|right|l|r)$',m.strip(),re.I)
+        return ('Left' if match[1][0].lower()=='l' else 'Right') if match else 'Result'
+    def fmt(v):
+        return '—' if pd.isna(v) else f'{v:.1f}'
+    dates=list(q.Date)
+    width=max(960 if wide else 460,90+len(q)*(45 if games else 12))
+    bottom=315 if games else 230
+    low=q[cols].min().min()
+    high=q[cols].max().max()
+    if pd.isna(low):
+        return f'<section><b>{title}</b><p>No recorded results</p></section>'
+    pad=max(.5,(high-low)*.12)
+    low-=pad
+    high+=pad
+    def y(v): return 195-172*(v-low)/(high-low)
+    def x(i):
+        if games: return 57+(width-85)*(i+.5)/len(q)
+        return width/2 if len(q)==1 else 57+(width-85)*(dates[i]-dates[0]).days/(dates[-1]-dates[0]).days
+    svg=[f'<svg width="100%" viewBox="0 0 {width} {bottom}">']
+    for k in range(4):
+        v=low+(high-low)*k/3
+        svg.append(f'<path d="M48 {y(v)} H{width-18}" stroke="#354354"/><text x="4" y="{y(v)+4}">{fmt(v)}</text>')
+    for i,t in enumerate(dates):
+        if games:
+            label=escape(str(games[i])[:17]) or t.strftime('%d %b')
+            svg.append(f'<text transform="translate({x(i)+4} 207) rotate(-65)" text-anchor="end" fill="#f4f5f7">{label}</text>')
+        elif i in (0,len(q)-1):
+            svg.append(f'<text x="{x(i)}" y="218" text-anchor="middle">{t:%d %b}</text>')
+    severity=0
+    details=[]
+    for m in sorted(cols,key=side):
+        limb=side(m)
+        colour='#ff913d' if limb=='Right' else '#f4f5f7'
+        avg=q[m].iloc[:-1].mean()
+        now=q[m].iloc[-1]
+        level={'Amber':1,'Red':2}.get(response_status(m,now,avg,None),0)
+        severity=max(level,severity)
+        change='' if pd.isna(now-avg) else f' · {now-avg:+.2f}'+(' cm' if title=='KTW' else '°')
+        ink=['#aab6c6','#ffc15b','#ff586b'][level]
+        details.append(f'<div style="color:{colour}">{limb} &nbsp; {fmt(now)}<small style="color:{ink}">Avg {fmt(avg)}{change}</small></div>')
+        if pd.notna(avg):
+            svg.append(f'<path d="M48 {y(avg)} H{width-18}" stroke="{colour}" stroke-dasharray="6 6" stroke-dashoffset="{6 if limb=="Right" else 0}"/>')
+        prev=None
+        for i,v in enumerate(q[m]):
+            if pd.isna(v):
+                prev=None
+                continue
+            pos=f'{x(i)} {y(v)}'
+            if prev:
+                svg.append(f'<path d="M{prev} L{pos}" stroke="{colour}" stroke-width="{2 if limb=="Right" else 3}"/>')
+            game=escape(str(games[i])) if games else ''
+            tip=f'{dates[i]:%d %b %Y} · {limb} {fmt(v)}'+(f' · {game} ({dates[i]-pd.Timedelta(days=2):%d %b})' if game else '')
+            svg.append(f'<circle cx="{x(i)}" cy="{y(v)}" r="{4 if limb=="Right" else 5}" fill="{colour}"><title>{tip}</title></circle>')
+            prev=pos
+    accent=['#344456','#ffc15b','#ff586b'][severity]
+    flag=['','AMBER','RED'][severity]
+    return (f'<section style="border-color:{accent}"><b>{title}<span style="background:{accent}">{flag}</span></b>'
+            f'<article><div style="min-width:{width if games else 300}px;max-width:{width}px;margin:auto">{"".join(svg)}</svg></div></article><footer>{"".join(details)}</footer></section>')
+
+def individual_markers():
+    import streamlit.components.v1 as components
+    st.header('Individual Markers')
+    a,b,c=st.columns([2,1,1])
+    name=a.selectbox('Player',sorted(d.Name.unique()),key='marker_player')
+    cols=[m for m in metrics if marker_name(m)]
+    q=daily.loc[daily.Name==name].dropna(subset=cols,how='all').sort_values('Date')
+    if q.empty:
+        st.info('No marker results for this player.')
+        return
+    start=b.date_input('Start date',q.Date.min().date(),format='DD/MM/YYYY')
+    end=c.date_input('End date',q.Date.max().date(),format='DD/MM/YYYY')
+    labels=st.toggle('Label points by opposition (MD+2)')
+    if start>end:
+        st.warning('Start date must be on or before end date.')
+        return
+    q=q[q.Date.between(pd.Timestamp(start),pd.Timestamp(end))]
+    if q.empty:
+        st.info('No tests in this date range.')
+        return
+    games=match_labels(q.Date) if labels else []
+    if labels:
+        st.caption('Each point is one testing date. Dates indicate no confirmed match exactly two days earlier. Hover for details.')
+    st.caption('Dashed lines and flags use earlier testing dates within the selected range. White = left · Orange = right.')
+    initials=escape(''.join(w[0] for w in name.split())[:2].upper())
+    header=f'<header><i>{initials}</i><strong>SALFORD CITY FC / PERFORMANCE DEPARTMENT</strong><h2>{escape(name.upper())}</h2>Latest test · {q.Date.iloc[-1]:%d %b %Y} &nbsp; | &nbsp; {len(q)} testing dates</header>'
+    groups=[(title,[m for m in cols if marker_name(m)==title]) for title in MARKERS]
+    groups=[g for g in groups if g[1]]
+    cards=''.join(marker_card(q,t,ms,games,i==len(groups)-1 and i%2==0) for i,(t,ms) in enumerate(groups))
+    slump=[]
+    raw=d[(d.Name==name)&d.Date.between(pd.Timestamp(start),pd.Timestamp(end))]
+    for side in ['Left','Right']:
+        col='Slump - '+side
+        if col in raw:
+            counts=raw[col].dropna().astype(str).value_counts()
+            slump.append(f'<p>Slump {side} history &nbsp; | &nbsp; '+(', '.join(f'{escape(k)} {v}' for k,v in counts.items()) or 'No records')+'</p>')
+    css="""<style>
+    body{background:#0d1117;color:#aab6c6;font:13px Arial;margin:12px}
+    header{border-bottom:2px solid #ff913d;padding:12px 0 18px;margin-bottom:16px}
+    i{float:left;border-radius:50%;background:#29394b;font:bold 22px/60px Arial;width:60px;text-align:center;margin-right:14px}
+    strong,i{color:#ff913d;letter-spacing:1px} h2{margin:4px 0;color:white}
+    main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+    section{background:#151e29;border:2px solid #344456;min-width:0}
+    section:last-child:nth-child(odd){grid-column:1/-1}
+    b{display:block;background:#233143;padding:10px 14px;color:white;font-size:16px}
+    span{float:right;color:#111821;border-radius:5px;font-size:12px;padding:3px 18px}span:empty{display:none}
+    article{overflow-x:auto}svg{display:block;width:100%}text{fill:#b9c5d4;font-size:12px}
+    footer{display:flex;padding:12px;font:bold 15px Arial}footer div{flex:1}small{display:block;margin-top:5px}
+    p{margin:10px} @media(max-width:760px){main{display:block}section{margin-bottom:12px}}
+    </style>"""
+    components.html(css+header+'<main>'+cards+'</main>'+''.join(slump),height=1550 if labels else 1320,scrolling=True)
+
+if page=='Individual Markers':
+    individual_markers()
+    st.stop()
 day=st.sidebar.selectbox('Review date',sorted(d.Date.unique(),reverse=True),format_func=lambda x:pd.Timestamp(x).strftime('%d %b %Y'))
 player=st.sidebar.selectbox('Player',sorted(d.Name.unique()))
 metric=st.sidebar.selectbox('Test',metrics)
-# Aggregate repeated same-day measurements without counting them as independent baseline dates.
-daily=d.groupby(['Name','Date'],as_index=False)[metrics].mean()
 prior=daily[daily.Date<day]; current=daily[daily.Date==day]
 rows=[]
 for _,r in current.iterrows():
@@ -190,16 +325,12 @@ for _,r in current.iterrows():
         v=r[m]; h=hist[m].dropna(); avg=h.mean(); sd=h.std(); z=(v-avg)/sd if len(h)>=3 and sd>0 else float('nan')
         if pd.notna(v): rows.append({'Player':r.Name,'Test':m,'Current':v,'Average':avg,'Change':v-avg,'Z':z,'Baseline dates':len(h)})
 review=pd.DataFrame(rows,columns=['Player','Test','Current','Average','Change','Z','Baseline dates'])
-from msk import MARKERS, RULES, marker_name, response_status
+
 review['Status']=[response_status(r.Test,r.Current,r.Average,r.Z) for r in review.itertuples()]
 flag_colours={'Red':'#b72640','Amber':'#935800','Review':'#75401e'}
 flagged_results=review[review.Status.isin(flag_colours)].copy()
 if not flagged_results.empty:
     flagged_results=flagged_results.sort_values('Status',key=lambda col: col.map({'Red':0,'Amber':1,'Review':2}),kind='stable')
-@st.cache_data(ttl=1800,show_spinner=False)
-def mens_results(season):
-    return download(season)
-
 review_date=pd.Timestamp(day)
 try:
     results=mens_results(review_date.year-int(review_date.month<7))
@@ -613,3 +744,4 @@ else:
         show(side_difference(q, right, left))
     else:
         show(q[['Date']+cols])
+
