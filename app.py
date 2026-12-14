@@ -312,6 +312,8 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
             txt(28,39,'Change = latest minus first available result; no clinical interpretation implied.',7,grey)
             c.showPage()
     c.save();return out.getvalue()
+from msk import player_history, review_grid, side_difference
+
 def summary(frame):
     a,b,c,e=st.columns(4)
     a.metric('Players tested',frame.Player.nunique())
@@ -367,6 +369,14 @@ if page in ['Overview','Longitudinal Trends','Squad Monitoring','Player Analysis
 if page=='Overview':
     st.subheader('Daily monitoring overview')
     summary(review)
+    st.markdown('#### MSK markers by player')
+    grid = review_grid(review, current.Name, metrics)
+    colours = {'High': '#ff913d', 'Low': '#ff913d', 'Short history': '#c6def5',
+               'No variation': '#c6def5', 'Missing': '#e4e7eb', 'Within range': '#ffffff'}
+    def colour_status(column):
+        return column.map(lambda value: f'background-color:{colours[value]};color:#182332')
+    st.caption('Players recorded on this date, sorted by number of flags. High and Low refer to each player’s own baseline. Blue means a Z-score cannot be calculated.')
+    st.dataframe(grid.style.apply(colour_status), use_container_width=True)
     st.markdown('#### Results requiring review')
     show(review[review.Z.abs()>=1.5].sort_values('Z',key=lambda x:x.abs(),ascending=False))
     st.caption('Orange highlights unusual responses (absolute Z-score ≥ 1.5), not injury risk. Baselines require at least three earlier testing dates and non-zero variability.')
@@ -394,7 +404,7 @@ elif page=='Player Analysis':
     history['Date']=history.Date.dt.strftime('%d %b %Y')
     st.dataframe(history,hide_index=True,use_container_width=True)
 else:
-    st.subheader(player); q=daily[daily.Name==player]
+    st.subheader(player); q=player_history(daily, player, day)
     if page=='Left v Right':
         pairs=[c for c in metrics if c.lower().endswith('right') and c.lower()[:-5]+'left' in [m.lower() for m in metrics]]
         if not pairs:
@@ -402,4 +412,8 @@ else:
         right=st.selectbox('Bilateral test',pairs); left=next(c for c in metrics if c.lower()==right.lower()[:-5]+'left'); cols=[right,left]
     else: cols=[metric]
     long=q.melt(id_vars='Date',value_vars=cols,var_name='Test',value_name='Result').dropna(); chart=alt.Chart(long).mark_line(point=True).encode(x='Date:T',y=alt.Y('Result:Q',scale=alt.Scale(zero=False)),color=alt.Color('Test:N',scale=alt.Scale(range=['#ff913d','#aab6c6'])),tooltip=['Date:T','Test','Result']);st.altair_chart(chart.properties(height=420),use_container_width=True)
-    show(q[['Date']+cols])
+    if page == 'Left v Right':
+        st.caption('Right minus left uses the original test units. A positive difference means the right value was higher. Both sides are required.')
+        show(side_difference(q, right, left))
+    else:
+        show(q[['Date']+cols])
