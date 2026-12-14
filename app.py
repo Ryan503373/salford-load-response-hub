@@ -8,7 +8,8 @@ from reportlab.lib.pagesizes import landscape,A4
 from reportlab.lib.styles import ParagraphStyle
 from xml.sax.saxutils import escape
 st.set_page_config(page_title='Salford City FC | Load Response',layout='wide')
-from report_assets import image, portrait, last_fixture, badge_key, files
+from report_assets import image, portrait, badge_key, files
+from mens_results import download, resolve
 
 def club_badge():
     return image('club_badges','salfordcity')
@@ -195,11 +196,22 @@ flag_colours={'Red':'#b72640','Amber':'#935800','Review':'#75401e'}
 flagged_results=review[review.Status.isin(flag_colours)].copy()
 if not flagged_results.empty:
     flagged_results=flagged_results.sort_values('Status',key=lambda col: col.map({'Red':0,'Amber':1,'Review':2}),kind='stable')
-fixtures=d.loc[d.Date==day,'Game'].dropna().astype(str).unique() if 'Game' in d else []
+@st.cache_data(ttl=1800,show_spinner=False)
+def mens_results(season):
+    return download(season)
+
+review_date=pd.Timestamp(day)
+try:
+    results=mens_results(review_date.year-int(review_date.month<7))
+except (OSError,ValueError,TypeError,KeyError,AttributeError):
+    results=[]
+auto_name,match_date,source=resolve(d,day,results)
+fixture_date=match_date.strftime('%d %b %Y') if match_date is not None else ''
+fixtures=[auto_name] if auto_name else []
 st.header(page)
-st.markdown("**"+pd.Timestamp(day).strftime('%d %B %Y')+"**"+(" · "+ " / ".join(fixtures) if len(fixtures) else ""))
+st.markdown('**'+review_date.strftime('%d %B %Y')+'**'+(' · '+auto_name if auto_name else ''))
 @st.cache_data(show_spinner=False)
-def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None):
+def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fixture_date=''):
     from reportlab.pdfgen import canvas
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.utils import ImageReader
@@ -299,7 +311,7 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None):
             centre(cx,cy-r*.3,''.join(w[0] for w in name.split()[:2]),r*.79,orange)
         c.restoreState()
 
-    opponent_name=fixture if fixture is not None else last_fixture(raw,day)
+    opponent_name=fixture if fixture is not None else resolve(raw,day,[])[0]
     opposition=image('club_badges',badge if badge is not None else badge_key(opponent_name))
     box(0,0,W,H,'#0d141e')
     box(0,H-7,W,7,orange)
@@ -307,7 +319,7 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None):
     centre(W/2,H-106,'Post-Match Load Response',33)
     centre(W/2,H-137,pd.Timestamp(day).strftime('%d %B %Y'),15,grey)
     box(32,H-364,W-64,198,'#172331')
-    centre(W/2,H-191,'LAST FIXTURE',9,orange)
+    centre(W/2,H-191,'LAST FIXTURE'+('   /   '+fixture_date.upper() if fixture_date else ''),9,orange)
     for cx,club,crest in [(W*.29,'Salford City',logo),(W*.71,opponent_name or 'Opponent unavailable',opposition)]:
         cy=H-260
         if crest:
@@ -536,19 +548,27 @@ if page in ['Overview','Longitudinal Trends','Squad Monitoring','Player Analysis
         st.caption(RULES)
         import hashlib
         digest=hashlib.sha256(f.getvalue()).hexdigest()
-        fixture=st.text_input('Last fixture · opposition',value=last_fixture(d,day),key=f'opponent_{digest}_{day}').strip()
-        suggested=badge_key(fixture)
-        choices=['']+sorted(k for group,k in files() if group=='club_badges')
-        badge=st.selectbox('Opposition badge',choices,index=choices.index(suggested),format_func=lambda k:k or 'No badge',key=f'crest_{digest}_{day}_{fixture}')
-        if badge:
-            st.image(image('club_badges',badge),width=55)
+        fixture=auto_name
+        badge=badge_key(fixture)
+        if st.checkbox('Override automatic fixture',key=f'override_{digest}_{day}'):
+            fixture=st.text_input('Opposition',auto_name,key=f'opponent_{digest}_{day}').strip()
+            choices=['']+sorted(k for group,k in files() if group=='club_badges')
+            badge=st.selectbox('Opposition badge',choices,index=choices.index(badge_key(fixture)),format_func=lambda k:k or 'No badge',key=f'crest_{digest}_{day}_{fixture}')
+            if fixture!=auto_name: fixture_date=''
+            source='Manual selection'
+        if fixture:
+            crest_col,info_col=st.columns([1,9])
+            if badge: crest_col.image(image('club_badges',badge),width=52)
+            info_col.markdown('**Salford City vs '+fixture+'**')
+            info_col.caption(' · '.join(v for v in [source,fixture_date] if v))
+            if not badge: st.caption('Badge unavailable. Use the override to select one.')
         else:
-            st.caption('Check the opposition name or select a badge manually. Missing portraits use initials.')
-        report_key=('msk-v6',digest,str(day),fixture,badge)
+            st.info('No confirmed match found. You can select an opponent using the override.')
+        report_key=('msk-v7',digest,str(day),fixture,badge,fixture_date)
         if st.button('Generate MSK response PDF',key='generate_full_squad'):
             try:
                 with st.spinner('Building squad report...'):
-                    st.session_state['full_squad_pdf']=full_squad_pdf(daily,d,metrics,day,logo,fixture,badge)
+                    st.session_state['full_squad_pdf']=full_squad_pdf(daily,d,metrics,day,logo,fixture,badge,fixture_date)
                     st.session_state['full_squad_key']=report_key
             except Exception as exc:
                 st.error('Report generation failed: '+str(exc))

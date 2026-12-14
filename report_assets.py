@@ -60,17 +60,3 @@ def badge_key(name):
     matches=[k for g,k in choices if g=='club_badges' and k.startswith(key(s)) and len(key(s))>=4]
     return matches[0] if len(matches)==1 else ''
 
-def last_fixture(raw,day):
-    candidates=[]
-    if 'Game' in raw:
-        for date,value in raw.loc[raw.Date<=day,['Date','Game']].dropna().itertuples(index=False,name=None):
-            label=opponent(value)
-            if key(label) not in ('','nan','none','na','training','rest','off','md2','game') and re.search('[a-zA-Z]',label):
-                candidates.append((pd.Timestamp(date),1,label))
-    for row in pd.read_csv(ROOT/'fixtures.csv',parse_dates=['date']).itertuples():
-        if row.date<=day:
-            candidates.append((row.date,0,row.opponent))
-    if not candidates: return ''
-    latest=max(candidates,key=lambda item:item[:2])[:2]
-    labels={v for d,p,v in candidates if (d,p)==latest}
-    return next(iter(labels)) if len(labels)==1 else ''
