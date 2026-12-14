@@ -928,7 +928,8 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
 if page=='Player Overview':
     individual_markers()
     st.stop()
-day=st.sidebar.selectbox('Review date',sorted(d.Date.unique(),reverse=True),format_func=lambda x:pd.Timestamp(x).strftime('%d %b %Y'))
+st.header(page)
+day=st.columns([1,2])[0].selectbox('Review date',sorted(d.Date.unique(),reverse=True),format_func=lambda x:pd.Timestamp(x).strftime('%d %b %Y'))
 prior=daily[daily.Date<day]; current=daily[daily.Date==day]
 rows=[]
 for _,r in current.iterrows():
@@ -951,7 +952,6 @@ except (OSError,ValueError,TypeError,KeyError,AttributeError):
 auto_name,match_date,source=resolve(d,day,results)
 fixture_date=match_date.strftime('%d %b %Y') if match_date is not None else ''
 fixtures=[auto_name] if auto_name else []
-st.header(page)
 st.markdown('**'+review_date.strftime('%d %B %Y')+'**'+(' · '+auto_name if auto_name else ''))
 from msk import player_history, review_grid, side_difference
 def summary(frame):
