@@ -557,6 +557,9 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
         hi+=pad
         extra=49 if labels else 0
         l=x+36; b=y+53+extra; pw=w-49; ph=h-88-extra
+        if period:
+            b=y+(58 if labels else 20)
+            ph=y+h-33-b
         def ordinate(v):
             return b+ph*(float(v)-lo)/(hi-lo)
         for k in range(4):
@@ -576,9 +579,12 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
                 label=labels[i][1] or dt.strftime('%d %b')
                 c.saveState()
                 c.translate(point_x(i)+2,b-5)
-                c.rotate(76)
+                if period:
+                    label=label.replace('Sheffield Wednesday','Sheff Wed').replace('Sunderland Under 21','Sunderland U21').replace('Accrington Stanley','Accrington').replace('Northampton Town','Northampton').replace('Chesterfield FC','Chesterfield')
+                    label=label.replace(' United',' Utd')
+                c.rotate(78)
                 c.setFillColor(colors.HexColor(grey))
-                c.setFont('Helvetica',min(7,pw/len(dates)*.85,59/max(1,c.stringWidth(label,'Helvetica',1))))
+                c.setFont('Helvetica',min(8,pw/len(dates)*.85,52/max(1,c.stringWidth(label,'Helvetica',1))))
                 c.drawRightString(0,0,label)
                 c.restoreState()
         else:
@@ -600,16 +606,20 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
             v,z,level=scores[n,m]
             label={'L':'Left','R':'Right','':'Result'}[sides[m]]
             cx=x+10+j*w/len(ms)
-            fit(cx,y+23,f'{label}   {val(v)}',w/len(ms)-17,9,col,True)
+            if not period: fit(cx,y+23,f'{label}   {val(v)}',w/len(ms)-17,9,col,True)
             detail='Avg  '+val(avg)
             if pd.notna(z): detail+=f'    {z:+.2f}'+(' cm' if titles[m]=='KTW' else '°')
-            fit(cx,y+9,detail,w/len(ms)-17,8,accent if level else grey,bool(level))
+            if period:
+                cx=x+162+j*(w-244)/len(ms)
+                fit(cx,y+h-17,f'{label}   {val(v)}',(w-244)/len(ms)*.32,10,col,True)
+                fit(cx+82,y+h-17,detail,(w-244)/len(ms)-90,9,['#c9d2de','#ffc15b','#ff7987'][level],bool(level))
+            else: fit(cx,y+9,detail,w/len(ms)-17,8,accent if level else grey,bool(level))
         for m in ms:
             left=sides[m]=='L'
             col=white if left else orange
             c.setStrokeColor(colors.HexColor(col))
             c.setFillColor(colors.HexColor(col))
-            c.setLineWidth(2.5 if left else 1.5)
+            c.setLineWidth((2.5 if left else 1.5)+(.5 if period else 0))
             prev=None
             for i,(dt,v) in enumerate(zip(dates,q[m])):
                 if pd.isna(v):
@@ -618,9 +628,51 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
                 xx=point_x(i)
                 yy=ordinate(v)
                 if prev: c.line(*prev,xx,yy)
-                c.circle(xx,yy,(3 if left else 2)+(dt==day),fill=1,stroke=0)
+                c.circle(xx,yy,(3 if left else 2)+(dt==day)+(.8 if period else 0),fill=1,stroke=0)
                 prev=(xx,yy)
         c.restoreState()
+    if period:
+        W,H=landscape(A4)
+        c.setPageSize((W,H))
+        n=names[0]
+        q=histories[n]
+        by_title={titles[g[0]]:g for g in gs}
+        for number,(heading,tests) in enumerate([
+                ('MOBILITY & FLEXIBILITY',MARKERS[:3]),
+                ('HAMSTRING & HIP',MARKERS[3:])],1):
+            header(n.upper(),f'{period}   |   {len(q)} testing dates   |   Latest test {date}   |   Dashed lines show prior averages',n)
+            txt(W-245,H-34,f'PLAYER OVERVIEW    /    0{number} OF 02',10,orange,True)
+            txt(W-245,H-53,heading,12,white,True)
+
+            if labels:
+                txt(225,18,'Opposition marks MD+2. Dates mark other tests. Fixtures without a dot have no recorded score.',8,grey)
+            bottom=40 if number==1 else 144
+            step=(H-80-bottom)/len(tests)
+            for j,title in enumerate(tests):
+                y=H-80-(j+1)*step
+                if title in by_title:
+                    plot(q,by_title[title],28,y,W-56,step-8)
+                else:
+                    box(28,y,W-56,step-8,'#151e29')
+                    txt(40,y+step/2,title+'   /   No recorded results',10,grey)
+            if number==2:
+                box(28,40,W-56,96,'#151e29')
+                txt(40,117,'SLUMP HISTORY',10,orange,True)
+                for i,side in enumerate(['Left','Right']):
+                    col='Slump - '+side
+                    counts=raw[col].dropna().astype(str).value_counts() if col in raw else {}
+                    txt(40,94-24*i,side,10,white if i==0 else orange,True)
+                    fit(85,94-24*i,'   /   '.join(f'{k}  {v}' for k,v in counts.items()) or 'No records',225,9,grey)
+                txt(340,117,'LATEST FLAGS   /   '+date.upper(),10,orange,True)
+                flags=[(level,m,z) for m,(_,z,level) in ((m,scores[n,m]) for m in metrics) if level]
+                if not flags:
+                    txt(340,94,'No flagged drops' if any(pd.notna(scores[n,m][1]) for m in metrics) else 'No comparable results',10,white)
+                for i,(level,m,z) in enumerate(sorted(flags,reverse=True)):
+                    unit=' cm' if titles[m]=='KTW' else '°'
+                    fit(340+230*(i//5),101-13*(i%5),f'{"RED" if level==2 else "AMBER"}    {m}    {z:+.2f}{unit}',222,9,'#ff7987' if level==2 else '#ffc15b',True)
+            c.showPage()
+        c.save()
+        return out.getvalue()
     rows=max(1,math.ceil(len(gs)/2))
     grow=max(0,len(labels)*9-217)
     W+=2*grow
@@ -630,11 +682,7 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
     for n in names:
         q=histories[n]
         tag=status(n) or ('No flagged drops' if any(pd.notna(scores[n,m][1]) for m in metrics) else 'No comparable results')
-        if period:
-            header(n.upper(),f'PLAYER OVERVIEW   |   {period}   |   {len(q)} testing dates   |   {tag}',n)
-            txt(28,H-89,f'Latest test {date}   |   Dashed lines show prior averages'+('   |   All fixtures / dots at MD+2 or dated tests' if labels else ''),8,grey)
-        else:
-            header(n.upper(),f'{date}   |   {tag}   |   {len(q)} testing dates   |   Dashed lines show each limb’s average before the review date',n)
+        header(n.upper(),f'{date}   |   {tag}   |   {len(q)} testing dates   |   Dashed lines show each limb’s average before the review date',n)
         for j,ms in enumerate(gs):
             x=28+(j%2)*(273+grow)
             y=H-90-(j//2+1)*step
@@ -798,6 +846,7 @@ else:
         show(side_difference(q, right, left))
     else:
         show(q[['Date']+cols])
+
 
 
 
