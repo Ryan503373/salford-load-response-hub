@@ -1,7 +1,6 @@
 import io
 import pandas as pd
 import streamlit as st
-import altair as alt
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import landscape,A4
@@ -144,15 +143,69 @@ with b:
     st.markdown('<div class="welcome-eyebrow">SALFORD CITY FC / PERFORMANCE DEPARTMENT</div>',unsafe_allow_html=True)
     st.title('Load Response Hub')
 st.divider()
-pages={'Welcome':'home','Overview':'dashboard','Player Overview':'insights','Post-Match Response':'monitor_heart','Squad Monitoring':'groups','Player Analysis':'person_search','Longitudinal Trends':'timeline','Left v Right':'compare_arrows'}
-if 'load_page' not in st.session_state: st.session_state.load_page='Welcome'
-def go(p): st.session_state.load_page=p
-with st.sidebar.container(key='report_navigation'):
-    for section, names in [('',['Welcome']),('Monitoring',['Overview','Player Overview','Post-Match Response','Squad Monitoring']),('Player Analysis',['Player Analysis','Longitudinal Trends','Left v Right'])]:
-        if section: st.subheader(section)
-        for p in names:
-            st.button(p,icon=':material/'+pages[p]+':',key='nav_'+p,use_container_width=True,type='primary' if st.session_state.load_page==p else 'secondary',on_click=go,args=(p,))
+import hashlib
+import hmac
+import time
+
+pages={'Player Overview':'insights','Post-Match Response':'monitor_heart'}
+def go(p):
+    st.session_state.load_page=p
+
+def logout():
+    st.session_state.clear()
+
+def configured_password():
+    try:
+        value=st.secrets.get('ADMIN_PASSWORD','')
+    except FileNotFoundError:
+        return ''
+    return value if isinstance(value,str) and value.strip() else ''
+
+def authenticated(secret):
+    return bool(secret and hmac.compare_digest(st.session_state.get('_admin_tag',b''),
+        hashlib.sha256(secret.encode()).digest()))
+
+secret=configured_password()
+signed_in=authenticated(secret)
+if not signed_in and '_admin_tag' in st.session_state:
+    logout()
+if st.session_state.get('load_page') not in pages:
+    go('Home')
 page=st.session_state.load_page
+with st.sidebar.container(key='report_navigation'):
+    for p,icon in {'Home':'home',**pages}.items():
+        st.button(p,icon=':material/'+icon+':',key='nav_'+p,use_container_width=True,
+                  type='primary' if page==p else 'secondary',on_click=go,args=(p,))
+if page=='Home':
+    with st.container(key='home_page_grid'):
+        for col,(p,icon) in zip(st.columns(2),pages.items()):
+            col.button(p,icon=':material/'+icon+':',key='launch_'+p,use_container_width=True,on_click=go,args=(p,))
+    if not signed_in:
+        st.caption('Select a report to sign in with the admin password.')
+        st.stop()
+if not signed_in:
+    st.subheader(page)
+    if not secret:
+        st.info('Admin access is awaiting configuration.')
+        st.stop()
+    with st.form('admin_login',clear_on_submit=True):
+        attempt=st.text_input('Admin password',type='password')
+        submit=st.form_submit_button('Sign in',type='primary')
+    if submit:
+        now=time.monotonic()
+        if now<st.session_state.get('_retry_after',0):
+            st.warning('Please wait before trying again.')
+        elif hmac.compare_digest(attempt.encode(),secret.encode()):
+            st.session_state['_admin_tag']=hashlib.sha256(secret.encode()).digest()
+            st.session_state.pop('_failures',None)
+            st.rerun()
+        else:
+            failures=st.session_state.get('_failures',0)+1
+            st.session_state['_failures']=failures
+            st.session_state['_retry_after']=now+min(60,2**min(6,failures-1))
+            st.error('Incorrect password.')
+    st.stop()
+st.sidebar.button('Sign out',on_click=logout,icon=':material/logout:',use_container_width=True)
 @st.cache_data
 def load(data):
     d=pd.read_excel(io.BytesIO(data),sheet_name='Raw Data',header=1)
@@ -163,16 +216,7 @@ def load(data):
     return d,metrics
 st.sidebar.divider()
 f=st.sidebar.file_uploader('Load response workbook',type=['xlsx'])
-if page=='Welcome':
-    with st.container(key='home_page_grid'):
-        for section,names in [('Monitoring',['Overview','Player Overview','Post-Match Response','Squad Monitoring']),('Player Analysis',['Player Analysis','Longitudinal Trends','Left v Right'])]:
-            st.subheader(section)
-            for col,p in zip(st.columns(len(names)),names):
-                with col:
-                    st.button(' ',icon=':material/'+pages[p]+':',key='launch_icon_'+p,use_container_width=True,on_click=go,args=(p,))
-                    st.button(p,key='launch_label_'+p,use_container_width=True,on_click=go,args=(p,))
-    if f is None: st.info('Upload your load response workbook in the sidebar to begin.')
-    st.stop()
+if page=='Home': st.stop()
 if f is None: st.info('Upload your SCFC Load Response workbook to begin.'); st.stop()
 try: d,metrics=load(f.getvalue())
 except Exception as e: st.error('Unable to read workbook: '+str(e)); st.stop()
@@ -775,8 +819,6 @@ if page=='Player Overview':
     individual_markers()
     st.stop()
 day=st.sidebar.selectbox('Review date',sorted(d.Date.unique(),reverse=True),format_func=lambda x:pd.Timestamp(x).strftime('%d %b %Y'))
-player=st.sidebar.selectbox('Player',sorted(d.Name.unique()))
-metric=st.sidebar.selectbox('Test',metrics)
 prior=daily[daily.Date<day]; current=daily[daily.Date==day]
 rows=[]
 for _,r in current.iterrows():
@@ -802,22 +844,12 @@ fixtures=[auto_name] if auto_name else []
 st.header(page)
 st.markdown('**'+review_date.strftime('%d %B %Y')+'**'+(' · '+auto_name if auto_name else ''))
 from msk import player_history, review_grid, side_difference
-
 def summary(frame):
     a,b,c,e=st.columns(4)
     a.metric('Players tested',frame.Player.nunique())
     b.metric('Test results',len(frame))
     c.metric('Flagged results',int((frame.Status.isin(flag_colours)).sum()))
     e.metric('Baseline unavailable',int(frame.Status.isin(['No history','Insufficient baseline']).sum()))
-def zchart(frame):
-    q=frame.dropna(subset=['Change']).copy()
-    if q.empty:
-        st.info('No earlier results for comparison.')
-        return
-    q['Unit']=q.Test.map(lambda t: 'cm' if marker_name(t)=='KTW' else '°' if marker_name(t) else 'Other tests (original units)')
-    for unit,group in q.groupby('Unit'):
-        bars=alt.Chart(group).mark_bar().encode(y=alt.Y('Test:N',title=None),x=alt.X('Change:Q',title=f'Change from average ({unit})'),color=alt.Color('Status:N',scale=alt.Scale(domain=['Red','Amber','Green','Review','Within range','Insufficient baseline'],range=['#dc3545','#ffc15b','#32836c','#ff913d','#929da8','#c6def5']),legend=None),tooltip=['Test','Current','Average','Change','Status'])
-        st.altair_chart(bars.properties(height=max(100,len(group)*32)),use_container_width=True)
 def pdf(frame):
     out=io.BytesIO(); doc=SimpleDocTemplate(out,pagesize=landscape(A4)); sty=ParagraphStyle('body',fontSize=8,leading=10,textColor=colors.white); head=ParagraphStyle('head',fontSize=20,leading=25,textColor=colors.HexColor('#ff913d'))
     data=[list(frame.columns)]+frame.round(2).fillna('—').astype(str).values.tolist(); t=Table([[Paragraph(escape(str(v)),sty) for v in row] for row in data],repeatRows=1); t.setStyle(TableStyle([('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),7),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#26313b')),('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.HexColor('#151c25'),colors.HexColor('#222a32')]),('LINEBELOW',(0,0),(-1,0),1,colors.HexColor('#ff913d'))]))
@@ -841,7 +873,7 @@ def show(frame):
         styled=styled.apply(lambda row:[f'background-color:{flag_colours[row.Status]};color:white' if row.Status in flag_colours else '' for _ in row],axis=1)
     st.dataframe(styled,hide_index=True,use_container_width=True,height=min(620,38+35*len(display)))
     st.download_button('Download table only (PDF)',pdf(display),'load_response_'+page.lower().replace(' ','_')+'.pdf','application/pdf')
-if page in ['Overview','Longitudinal Trends','Squad Monitoring','Player Analysis','Post-Match Response']:
+if page=='Post-Match Response':
     with st.expander('MSK Response Report',expanded=True):
         st.caption(RULES)
         import hashlib
@@ -872,60 +904,7 @@ if page in ['Overview','Longitudinal Trends','Squad Monitoring','Player Analysis
                 st.error('Report generation failed: '+str(exc))
         if st.session_state.get('full_squad_key')==report_key:
             st.download_button('Download MSK response PDF',st.session_state['full_squad_pdf'],f'SCFC_MSK_Response_{pd.Timestamp(day):%Y-%m-%d}.pdf','application/pdf')
-if page=='Overview':
-    st.subheader('Daily monitoring overview')
-    summary(review)
-    st.markdown('#### MSK markers by player')
-    grid = review_grid(review, current.Name, metrics)
-    colours={'Red':'#ff7987','Amber':'#ffc15b','Green':'#8edab5','Review':'#ff913d','Missing':'#e4e7eb','No history':'#c6def5','Insufficient baseline':'#c6def5','Within range':'#ffffff'}
-    def colour_status(column):
-        return column.map(lambda value: f'background-color:{colours[value]};color:#182332')
-    st.caption(RULES)
-    st.dataframe(grid.style.apply(colour_status), use_container_width=True)
-    st.markdown('#### Results requiring review')
-    show(flagged_results)
-    st.caption('Other tests retain the absolute Z-score threshold of 1.5. Blue indicates insufficient history.')
-    st.markdown('#### Explore the hub')
-    st.markdown('**Post-Match Response** · Review all results for the selected date.  \\n**Player Analysis** · Individual response and historical comparison.  \\n**Longitudinal Trends** · Track changes over time.  \\n**Left v Right** · Compare bilateral measures.  \\n**Squad Monitoring** · Identify unusual responses across the squad.')
-elif page in ['Post-Match Response','Squad Monitoring']:
     st.caption(RULES)
     summary(review)
-    frame=review if page=='Post-Match Response' else flagged_results
+    frame=review
     show(frame); st.subheader('Slump findings');st.dataframe(d.loc[d.Date==day,['Name','Game','Slump - Right','Slump - Left']],hide_index=True)
-elif page=='Player Analysis':
-    st.subheader(player)
-    individual=review[review.Player==player].drop(columns='Player')
-    a,b,c=st.columns(3)
-    a.metric('Tests completed',len(individual))
-    b.metric('Flagged results',int((individual.Status.isin(flag_colours)).sum()))
-    c.metric('Historical testing dates',prior.loc[prior.Name==player,'Date'].nunique())
-    st.markdown('#### Individual response profile')
-    zchart(individual)
-    st.caption(RULES)
-    st.markdown('#### Test results')
-    show(individual)
-    st.markdown('#### Slump test history')
-    history=d.loc[(d.Name==player)&(d.Date<=day),['Date','Game','Slump - Right','Slump - Left']].sort_values('Date',ascending=False).copy()
-    history['Date']=history.Date.dt.strftime('%d %b %Y')
-    st.dataframe(history,hide_index=True,use_container_width=True)
-else:
-    st.subheader(player); q=player_history(daily, player, day)
-    if page=='Left v Right':
-        pairs=[c for c in metrics if c.lower().endswith('right') and c.lower()[:-5]+'left' in [m.lower() for m in metrics]]
-        if not pairs:
-            st.info('No matched bilateral tests found.'); st.stop()
-        right=st.selectbox('Bilateral test',pairs); left=next(c for c in metrics if c.lower()==right.lower()[:-5]+'left'); cols=[right,left]
-    else: cols=[metric]
-    long=q.melt(id_vars='Date',value_vars=cols,var_name='Test',value_name='Result').dropna(); chart=alt.Chart(long).mark_line(point=True).encode(x='Date:T',y=alt.Y('Result:Q',scale=alt.Scale(zero=False)),color=alt.Color('Test:N',scale=alt.Scale(range=['#ff913d','#aab6c6'])),tooltip=['Date:T','Test','Result']);st.altair_chart(chart.properties(height=420),use_container_width=True)
-    if page == 'Left v Right':
-        st.caption('Right minus left uses the original test units. A positive difference means the right value was higher. Both sides are required.')
-        show(side_difference(q, right, left))
-    else:
-        show(q[['Date']+cols])
-
-
-
-
-
-
-
