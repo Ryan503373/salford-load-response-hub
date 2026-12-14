@@ -172,11 +172,18 @@ import uuid
 from urllib.request import Request,urlopen
 from msk import MARKERS, RULES, marker_name, response_status
 
+from urllib.error import HTTPError, URLError
+
+class StorageConfigError(Exception):
+    pass
+
 def storage(payload=None,metadata=False):
-    url=st.secrets.get('SUPABASE_URL','').rstrip('/')
-    key=st.secrets.get('SUPABASE_SECRET_KEY','')
-    if url!='https://vnrmutaalrleemvbgwhy.supabase.co' or not key.startswith('sb_secret_'):
-        raise ValueError('Storage configuration')
+    url='https://vnrmutaalrleemvbgwhy.supabase.co'
+    key=str(st.secrets.get('SUPABASE_SECRET_KEY','')).strip()
+    if not key:
+        raise StorageConfigError('Missing SUPABASE_SECRET_KEY. Add it at the top of this app’s Streamlit Secrets, above any section headings.')
+    if not key.startswith('sb_secret_'):
+        raise StorageConfigError('SUPABASE_SECRET_KEY must be a server secret starting with sb_secret_ from the Salford Performance Hub project.')
     headers={'apikey':key,'Accept':'application/json','Content-Type':'application/json','Cache-Control':'no-cache'}
     if payload is not None:
         if not authenticated(configured_password()):
@@ -242,8 +249,23 @@ if page=='Admin':
         st.success('Saved. Both reports now use the updated data.')
     try:
         current=storage(metadata=True)
+    except StorageConfigError as exc:
+        st.error(str(exc))
+        st.stop()
+    except HTTPError as exc:
+        reason={401:'Supabase rejected the key. Check it belongs to Salford Performance Hub and is still active.',
+                403:'Supabase denied access to the MSK table. Check server permissions.',
+                404:'The MSK table is unavailable through the Supabase Data API.'}.get(exc.code,'Supabase could not complete the request. Retry shortly.')
+        st.error(f'{reason} (HTTP {exc.code})')
+        st.button('Retry connection')
+        st.stop()
+    except (URLError,TimeoutError,OSError):
+        st.error('Could not reach Supabase. Check the connection and retry.')
+        st.button('Retry connection')
+        st.stop()
     except Exception:
-        st.error('Shared storage is unavailable. Check SUPABASE_URL and SUPABASE_SECRET_KEY in Streamlit Secrets and retry.')
+        st.error('Unexpected storage response. Check the Streamlit app logs.')
+        st.button('Retry connection')
         st.stop()
     with st.container(border=True):
         st.subheader('Current file')
@@ -996,6 +1018,7 @@ if page=='Post-Match Response':
     summary(review)
     frame=review
     show(frame); st.subheader('Slump findings');st.dataframe(d.loc[d.Date==day,['Name','Game','Slump - Right','Slump - Left']],hide_index=True)
+
 
 
 
