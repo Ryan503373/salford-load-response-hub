@@ -208,7 +208,6 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
     orange='#ff913d'; white='#f4f5f7'; grey='#aab6c6'
     data=daily[daily.Date<=day].sort_values('Date')
     raw=raw[raw.Date<=day]
-    names=sorted(daily.Name.unique())
     def txt(x,y,v,size=9,color=white,bold=False):
         c.setFillColor(colors.HexColor(color));c.setFont('Helvetica-Bold' if bold else 'Helvetica',size);c.drawString(x,y,str(v))
     def header(title,sub):
@@ -222,49 +221,105 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
         c.setStrokeColor(colors.HexColor(orange));c.line(28,H-78,W-28,H-78)
         txt(28,20,'CONFIDENTIAL | LOAD RESPONSE',8,grey);txt(W-55,20,str(c.getPageNumber()),8,orange)
     def val(v): return '—' if pd.isna(v) else f'{v:.1f}'
-    def latest(q,m):
-        a=q[m].dropna()
-        return a.iloc[-1] if len(a) else float('nan')
-    # Overview includes every athlete and metric, with latest available value as of cutoff.
-    for start in range(0,len(metrics),6):
-        ms=metrics[start:start+6]
-        for offset in range(0,len(names),25):
-            header('SQUAD OVERVIEW','Latest available result through '+pd.Timestamp(day).strftime('%d %b %Y')+' | — = missing')
-            cw=(W-56-125)/max(1,len(ms)); y=H-112
-            c.setFillColor(colors.HexColor('#a64d19'));c.rect(28,y-34,W-56,48,fill=1,stroke=0)
-            txt(32,y,'PLAYER',9,white,True)
-            for j,m in enumerate(ms):
-                words=str(m).split(); lines=['']
-                for word in words:
-                    if len(lines[-1]+' '+word)>max(8,int(cw/4.5)) and lines[-1]: lines.append(word)
-                    else: lines[-1]=(lines[-1]+' '+word).strip()
-                for k,line in enumerate(lines[:4]): txt(155+j*cw,y-k*10,line,7,white,True)
-            y-=48
-            for i,n in enumerate(names[offset:offset+25]):
-                q=data[data.Name==n]
-                c.setFillColor(colors.HexColor('#151c25' if i%2==0 else '#1b2633'));c.rect(28,y-6,W-56,22,fill=1,stroke=0)
-                txt(32,y,n,8)
-                for j,m in enumerate(ms):
-                    a=q[m].dropna()
-                    v=latest(q,m)
-                    baseline=a.iloc[:-1]
-                    z=(v-baseline.mean())/baseline.std() if len(baseline)>=3 and baseline.std()>0 else float('nan')
-                    flagged=pd.notna(z) and abs(z)>=1.5
-                    if flagged:
-                        c.setFillColor(colors.HexColor('#75401e'));c.roundRect(153+j*cw,y-4,cw-4,15,3,fill=1,stroke=0)
-                    txt(155+j*cw,y,val(v),9,orange if flagged else white,flagged)
-                y-=24
-            txt(30,48,'Orange cells: |Z| >= 1.5 versus earlier results (minimum 3 dates). Not an injury prediction.',8,orange)
-            c.showPage()
+    import re
+    from reportlab.lib.utils import simpleSplit
+    date=pd.Timestamp(day).strftime('%d %b %Y')
     groups={}
+    sides={}
+    titles={}
     for m in metrics:
-        key=str(m).rsplit('-',1)[0].strip() if str(m).lower().endswith(('right','left')) else str(m)
-        groups.setdefault(key.casefold(),[]).append(m)
+        match=re.search(r'[\s_–-]+(left|right|l|r)$',m,re.I)
+        label=m[:match.start()].strip() if match else m
+        sides[m]=match[1][0].upper() if match else ''
+        key=(label.casefold(),bool(match))
+        groups.setdefault(key,[]).append(m)
+        titles[m]=label
+    gs=[sorted(ms,key=lambda m:sides[m]) for ms in groups.values()]
+    histories={n:q for n,q in data.groupby('Name')}
+    scores={}
+    notes={}
+    ranks={}
+    for n,q in histories.items():
+        now=q[q.Date==day]
+        before=q[q.Date<day]
+        notes[n]=[]
+        for m in metrics:
+            v=now[m].iloc[0] if len(now) else float('nan')
+            a=before[m].dropna()
+            sd=a.std()
+            z=(v-a.mean())/sd if len(a)>=3 and sd>0 else float('nan')
+            level=2 if z<=-2 else 1 if z<=-1.5 else 0
+            scores[n,m]=(v,z,level)
+            if level:
+                side={'L':'left','R':'right','':''}[sides[m]]
+                notes[n].append((z,f"{titles[m]} {side}".strip()+f" fell from an average of {val(a.mean())} to {val(v)} ({-z:.2f} SD below average)."))
+        notes[n].sort()
+        levels=[max(scores[n,m][2] for m in ms) for ms in gs]
+        ranks[n]=(levels.count(2),levels.count(1))
+    names=sorted(histories,key=lambda n:(-ranks[n][0],-ranks[n][1],n.casefold()))
+    flagged=[n for n in names if notes[n]]
+    palette=['#263343','#ffc15b','#bb3040']
+    def box(x,y,w,h,col):
+        c.setFillColor(colors.HexColor(col));c.rect(x,y,w,h,fill=1,stroke=0)
+    def fit(x,y,s,width,size=9,col=white,bold=False):
+        length=c.stringWidth(s,'Helvetica-Bold' if bold else 'Helvetica',size)
+        txt(x,y,s,size*min(1,width/max(1,length)),col,bold)
+    def status(n):
+        return 'RED' if ranks[n][0] else 'AMBER' if notes[n] else ''
+    W=max(landscape(A4)[0],200+len(gs)*91)
+    H=max(landscape(A4)[1],204+len(names)*15)
+    c.setPageSize((W,H))
+    header('MSK RESPONSE  /  SQUAD',f'{date}   |   {len(flagged)} players to review   |   Paired results shown as left / right. The larger drop sets the colour.')
+    cw=(W-196)/max(1,len(gs))
+    rh=min(24,(H-204)/max(1,len(names)))
+    box(28,H-127,W-56,38,'#293849')
+    txt(34,H-111,'PLAYER',9,orange,True)
+    for j,ms in enumerate(gs):
+        lines=simpleSplit(titles[ms[0]],'Helvetica-Bold',8,cw-10)
+        if len(lines)>3: lines=[titles[ms[0]]]
+        for k,line in enumerate(lines):
+            fit(173+j*cw,H-111+5*(len(lines)-1)-10*k,line,cw-10,8,white,True)
+    for i,n in enumerate(names):
+        y=H-128-(i+1)*rh
+        bg=['#151c25','#1b2633'][i%2]
+        box(28,y,W-56,rh-1,bg)
+        fit(34,y+rh/2-3,n,128,9,white,True)
+        for j,ms in enumerate(gs):
+            entries={sides[m]:val(v)+('*' if pd.notna(v) and pd.isna(z) else '') for m in ms for v,z,_ in [scores[n,m]]}
+            value=entries.get('') or ' / '.join(entries.get(s,'—') for s in ('L','R'))
+            level=max(scores[n,m][2] for m in ms)
+            x=168+j*cw
+            if level: box(x,y,cw-1,rh-1,palette[level])
+            fit(x+5,y+rh/2-3,value,cw-10,9,'#201600' if level==1 else white,bool(level))
+    for x,level,label in [(30,2,'RED   2.0 SD or more below average'),(248,1,'AMBER   1.5 to under 2.0 SD below average')]:
+        box(x,58,10,10,palette[level]);txt(x+15,60,label,8,white,True)
+    txt(30,42,'—  No result on review date      *  Baseline unavailable. Each test needs three earlier dates and non-zero variation. Only drops are highlighted.',8,grey)
+    c.showPage()
+    W,H=A4
+    comments=[(n,simpleSplit(' '.join(t for _,t in notes[n]),'Helvetica',9,W-82)) for n in flagged]
+    H=max(H,177+sum(36+12*len(lines) for _,lines in comments))
+    c.setPageSize((W,H))
+    header('PLAYERS TO REVIEW',date+'   |   Automated comments based on each player’s earlier testing dates')
+    y=H-95
+    if not comments: txt(32,y-18,'No measured drops reached the review threshold.',11,white,True)
+    for n,lines in comments:
+        height=29+12*len(lines)
+        box(28,y-height,W-56,height,'#192431')
+        level=2 if ranks[n][0] else 1
+        box(28,y-height,4,height,palette[level])
+        fit(41,y-15,n,W-175,11,white,True)
+        txt(W-89,y-15,status(n),9,'#ff8188' if level==2 else palette[1],True)
+        for i,line in enumerate(lines): txt(41,y-30-12*i,line,9)
+        y-=height+7
+    unavailable=sum(all(pd.isna(scores[n,m][1]) for m in metrics) for n in names)
+    txt(30,55,f'{unavailable} players had no comparable results on this date. Missing tests cannot trigger a flag.',8,grey)
+    txt(30,41,'Flags describe changes in test results. They do not predict injury.',8,grey)
+    c.showPage()
     def plot(q,ms,x,y,w,h):
         c.setFillColor(colors.HexColor('#151c25'));c.rect(x,y,w,h,fill=1,stroke=0)
-        title=str(ms[0]).rsplit('-',1)[0].strip() if len(ms)>1 else str(ms[0])
+        title=titles[ms[0]]
         c.setFillColor(colors.HexColor('#263343'));c.rect(x,y+h-23,w,23,fill=1,stroke=0)
-        txt(x+8,y+h-15,title[:55],10,orange,True)
+        fit(x+8,y+h-15,title,w-16,10,orange,True)
         allv=q[ms].stack()
         if allv.empty: txt(x+8,y+h/2,'No recorded results',9,grey);return
         lo=float(allv.min());hi=float(allv.max());pad=max((hi-lo)*.12,.5);lo-=pad;hi+=pad
@@ -273,44 +328,41 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
             yy=b+ph*k/3;c.setStrokeColor(colors.HexColor('#39434c'));c.line(l,yy,l+pw,yy);txt(x+3,yy-2,f'{lo+(hi-lo)*k/3:.1f}',6,grey)
         dates=list(q.Date); span=max(1,(dates[-1]-dates[0]).days)
         for j,m in enumerate(ms):
-            col=white if str(m).lower().endswith('left') else orange
-            c.setStrokeColor(colors.HexColor(col));c.setFillColor(colors.HexColor(col));c.setLineWidth(2)
+            col=white if sides[m]=='L' else orange
+            c.setStrokeColor(colors.HexColor(col));c.setFillColor(colors.HexColor(col));c.setLineWidth(3 if sides[m]=='L' else 1.5)
             prev=None
             for _,row in q.iterrows():
                 v=row[m]
                 if pd.isna(v): prev=None;continue
                 xx=l+pw*(row.Date-dates[0]).days/span;yy=b+ph*(float(v)-lo)/(hi-lo)
                 if prev: c.line(*prev,xx,yy)
-                c.circle(xx,yy,2.5,fill=1,stroke=0);prev=(xx,yy)
-            txt(x+8+j*w/max(1,len(ms)),y+5,str(m).split('-')[-1].strip()[:22]+' '+val(latest(q,m)),7,col)
+                c.circle(xx,yy,3 if sides[m]=='L' else 2,fill=1,stroke=0);prev=(xx,yy)
+            v,z,level=scores[n,m]
+            label={'L':'Left','R':'Right','':'Result'}[sides[m]]+' '+val(v)
+            if level: label+=f'  ({z:.2f} SD)'
+            fit(x+8+j*w/len(ms),y+5,label,w/len(ms)-12,8,col,True)
         txt(l,b-11,dates[0].strftime('%d %b'),7,grey);txt(l+pw-30,b-11,dates[-1].strftime('%d %b'),7,grey)
-    gs=list(groups.values())
+    rows=max(1,math.ceil(len(gs)/2))
+    H=max(A4[1],160+rows*127)
+    c.setPageSize((W,H))
+    step=min(212,(H-160)/rows)
     for n in names:
-        q=data[data.Name==n]
-        for start in range(0,max(1,len(gs)),5):
-            header(n.upper(),'LONGITUDINAL ANALYSIS | '+str(len(q))+' testing dates | through '+pd.Timestamp(day).strftime('%d %b %Y'))
-            batch=gs[start:start+5]
-            for j,ms in enumerate(batch):
-                x=28+(j%2)*273;y=H-250-(j//2)*163
-                plot(q,ms,x,y,539 if j==4 else 266,150)
-            y=H-595
-            c.setFillColor(colors.HexColor('#a64d19'));c.rect(28,y-5,W-56,19,fill=1,stroke=0)
-            txt(36,y,'PERFORMANCE TREND SUMMARY',10,white,True);y-=22
-            for ms in batch:
-                parts=[]
-                for m in ms:
-                    a=q[m].dropna(); change=val(a.iloc[-1]-a.iloc[0]) if len(a)>1 else '—'
-                    parts.append(str(m).split('-')[-1].strip()+': '+val(latest(q,m))+' (change '+change+')')
-                label=str(ms[0]).rsplit('-',1)[0].strip()
-                c.setFillColor(colors.HexColor('#1b2633'));c.rect(28,y-4,W-56,13,fill=1,stroke=0)
-                txt(34,y,(label+' | '+' / '.join(parts))[:115],8);y-=14
-            for side in ['Right','Left']:
-                col='Slump - '+side
-                if col in raw:
-                    counts=raw.loc[raw.Name==n,col].dropna().astype(str).value_counts()
-                    txt(28,y,('Slump '+side+' | '+(', '.join(f'{k}: {v}' for k,v in counts.items()) if len(counts) else 'No records'))[:115],8,grey);y-=14
-            txt(28,39,'Change = latest minus first available result; no clinical interpretation implied.',7,grey)
-            c.showPage()
+        q=histories[n]
+        tag=status(n) or ('No flagged drops' if any(pd.notna(scores[n,m][1]) for m in metrics) else 'No comparable results')
+        header(n.upper(),f'{date}   |   {tag}   |   {len(q)} testing dates   |   Values below charts are for the review date')
+        for j,ms in enumerate(gs):
+            x=28+(j%2)*273
+            y=H-90-(j//2+1)*step
+            w=539 if j==len(gs)-1 and j%2==0 else 266
+            plot(q,ms,x,y,w,step-9)
+            level=max(scores[n,m][2] for m in ms)
+            if level: box(x,y,4,step-9,palette[level])
+        for i,side in enumerate(['Left','Right']):
+            col='Slump - '+side
+            if col in raw:
+                counts=raw.loc[raw.Name==n,col].dropna().astype(str).value_counts()
+                fit(30,55-13*i,'Slump '+side+' history   |   '+(', '.join(f'{k}: {v}' for k,v in counts.items()) or 'No records'),W-60,8,grey)
+        c.showPage()
     c.save();return out.getvalue()
 from msk import player_history, review_grid, side_difference
 
@@ -351,13 +403,13 @@ def show(frame):
     if 'Z' in display:
         styled=styled.apply(lambda row:['background-color:#75401e;color:white' if pd.notna(row.Z) and abs(row.Z)>=1.5 else '' for _ in row],axis=1)
     st.dataframe(styled,hide_index=True,use_container_width=True,height=min(620,38+35*len(display)))
-    st.download_button('Download PDF report',pdf(display),'load_response_'+page.lower().replace(' ','_')+'.pdf','application/pdf')
-if page in ['Overview','Longitudinal Trends','Squad Monitoring','Player Analysis']:
+    st.download_button('Download table only (PDF)',pdf(display),'load_response_'+page.lower().replace(' ','_')+'.pdf','application/pdf')
+if page in ['Overview','Longitudinal Trends','Squad Monitoring','Player Analysis','Post-Match Response']:
     with st.expander('Full Squad Longitudinal Report',expanded=True):
-        st.caption('Squad overview followed by individual test trends and slump findings for every player, through the selected review date.')
+        st.caption('Squad table, automated review comments and one trend page per player. Drops only: amber from 1.5 SD and red from 2 SD below the player’s average.')
         import hashlib
-        report_key=(hashlib.sha256(f.getvalue()).hexdigest(),str(day))
-        if st.button('Generate full squad PDF',key='generate_full_squad'):
+        report_key=("msk-v2",hashlib.sha256(f.getvalue()).hexdigest(),str(day))
+        if st.button('Generate MSK response PDF',key='generate_full_squad'):
             try:
                 with st.spinner('Building squad report...'):
                     st.session_state['full_squad_pdf']=full_squad_pdf(daily,d,metrics,day,logo)
@@ -365,7 +417,7 @@ if page in ['Overview','Longitudinal Trends','Squad Monitoring','Player Analysis
             except Exception as exc:
                 st.error('Report generation failed: '+str(exc))
         if st.session_state.get('full_squad_key')==report_key:
-            st.download_button('Download Full Squad Longitudinal Report',st.session_state['full_squad_pdf'],'SCFC_Full_Squad_Longitudinal.pdf','application/pdf')
+            st.download_button('Download MSK response PDF',st.session_state['full_squad_pdf'],'SCFC_Full_Squad_Longitudinal.pdf','application/pdf')
 if page=='Overview':
     st.subheader('Daily monitoring overview')
     summary(review)
