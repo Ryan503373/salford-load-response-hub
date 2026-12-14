@@ -234,8 +234,20 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
         key=(label.casefold(),bool(match))
         groups.setdefault(key,[]).append(m)
         titles[m]=label
-    gs=[sorted(ms,key=lambda m:sides[m]) for ms in groups.values()]
-    histories={n:q for n,q in data.groupby('Name')}
+    markers=['KTW','SLR','AKE','MHFAKE','Hip internal rotation']
+    by_label={re.sub('[^a-z0-9]','',key[0]):ms for key,ms in groups.items()}
+    gs=[]
+    for label in markers:
+        ms=by_label.get(label.lower().replace(' ',''),[])
+        if ms:
+            gs.append(sorted(ms,key=lambda m:sides[m]))
+            for m in ms: titles[m]=label
+    metrics=[m for ms in gs for m in ms]
+    tested=data.loc[(data.Date==day) & data[metrics].notna().any(axis=1),'Name']
+    if tested.empty:
+        raise ValueError('No numeric KTW, SLR, AKE, MHFAKE or hip internal rotation results on '+date+'.')
+    eligible=data[data.Name.isin(tested) & data[metrics].notna().any(axis=1)]
+    histories={n:q for n,q in eligible.groupby('Name')}
     scores={}
     notes={}
     ranks={}
@@ -267,30 +279,43 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
     def status(n):
         return 'RED' if ranks[n][0] else 'AMBER' if notes[n] else ''
     W=max(landscape(A4)[0],200+len(gs)*91)
-    H=max(landscape(A4)[1],204+len(names)*15)
+    H=max(landscape(A4)[1],246+len(names)*17)
     c.setPageSize((W,H))
-    header('MSK RESPONSE  /  SQUAD',f'{date}   |   {len(flagged)} players to review   |   Paired results shown as left / right. The larger drop sets the colour.')
-    cw=(W-196)/max(1,len(gs))
-    rh=min(24,(H-204)/max(1,len(names)))
-    box(28,H-127,W-56,38,'#293849')
-    txt(34,H-111,'PLAYER',9,orange,True)
+    header('MSK RESPONSE  /  SQUAD',date+'   |   Results shown as left / right. The larger drop sets the cell colour.')
+    reds=sum(bool(ranks[n][0]) for n in names)
+    cards=[('PLAYERS TESTED',len(names),white),('TO REVIEW',len(flagged),orange),
+           ('RED',reds,'#ff8190'),('AMBER ONLY',len(flagged)-reds,palette[1])]
+    width=(W-56+6)/4
+    for i,(label,count,col) in enumerate(cards):
+        x=28+i*width
+        box(x,H-131,width-6,42,'#192431')
+        box(x,H-131,3,42,col)
+        txt(x+12,H-117,count,20,col,True)
+        txt(x+49,H-113,label,9,white,True)
+    cw=(W-196)/len(gs)
+    rh=min(33,(H-246)/len(names))
+    def centred(x,y,label,size,col,bold=True):
+        font='Helvetica-Bold' if bold else 'Helvetica'
+        txt(x+(cw-c.stringWidth(label,font,size))/2,y,label,size,col,bold)
+    box(28,H-172,W-56,31,'#293849')
+    txt(39,H-160,'PLAYER',9,orange,True)
     for j,ms in enumerate(gs):
-        lines=simpleSplit(titles[ms[0]],'Helvetica-Bold',8,cw-10)
-        if len(lines)>3: lines=[titles[ms[0]]]
-        for k,line in enumerate(lines):
-            fit(173+j*cw,H-111+5*(len(lines)-1)-10*k,line,cw-10,8,white,True)
+        centred(168+j*cw,H-160,titles[ms[0]],9,white)
     for i,n in enumerate(names):
-        y=H-128-(i+1)*rh
+        y=H-173-(i+1)*rh
         bg=['#151c25','#1b2633'][i%2]
         box(28,y,W-56,rh-1,bg)
-        fit(34,y+rh/2-3,n,128,9,white,True)
+        fit(39,y+rh/2-3,n,124,10,white,True)
+        if notes[n]: box(28,y,3,rh-1,palette[2 if ranks[n][0] else 1])
         for j,ms in enumerate(gs):
             entries={sides[m]:val(v)+('*' if pd.notna(v) and pd.isna(z) else '') for m in ms for v,z,_ in [scores[n,m]]}
             value=entries.get('') or ' / '.join(entries.get(s,'—') for s in ('L','R'))
             level=max(scores[n,m][2] for m in ms)
             x=168+j*cw
-            if level: box(x,y,cw-1,rh-1,palette[level])
-            fit(x+5,y+rh/2-3,value,cw-10,9,'#201600' if level==1 else white,bool(level))
+            if level:
+                c.setFillColor(colors.HexColor(palette[level]))
+                c.roundRect(x+4,y+2,cw-8,rh-5,4,fill=1,stroke=0)
+            centred(x,y+rh/2-3.5,value,10,'#201600' if level==1 else white,bool(level))
     for x,level,label in [(30,2,'RED   2.0 SD or more below average'),(248,1,'AMBER   1.5 to under 2.0 SD below average')]:
         box(x,58,10,10,palette[level]);txt(x+15,60,label,8,white,True)
     txt(30,42,'—  No result on review date      *  Baseline unavailable. Each test needs three earlier dates and non-zero variation. Only drops are highlighted.',8,grey)
@@ -345,7 +370,7 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
     rows=max(1,math.ceil(len(gs)/2))
     H=max(A4[1],160+rows*127)
     c.setPageSize((W,H))
-    step=min(212,(H-160)/rows)
+    step=min(226,(H-160)/rows)
     for n in names:
         q=histories[n]
         tag=status(n) or ('No flagged drops' if any(pd.notna(scores[n,m][1]) for m in metrics) else 'No comparable results')
@@ -405,10 +430,10 @@ def show(frame):
     st.dataframe(styled,hide_index=True,use_container_width=True,height=min(620,38+35*len(display)))
     st.download_button('Download table only (PDF)',pdf(display),'load_response_'+page.lower().replace(' ','_')+'.pdf','application/pdf')
 if page in ['Overview','Longitudinal Trends','Squad Monitoring','Player Analysis','Post-Match Response']:
-    with st.expander('Full Squad Longitudinal Report',expanded=True):
-        st.caption('Squad table, automated review comments and one trend page per player. Drops only: amber from 1.5 SD and red from 2 SD below the player’s average.')
+    with st.expander('MSK Response Report',expanded=True):
+        st.caption('Only players with a KTW, SLR, AKE, MHFAKE or hip internal rotation result on the review date are included. Drops only: amber from 1.5 SD and red from 2 SD below the player’s average.')
         import hashlib
-        report_key=("msk-v2",hashlib.sha256(f.getvalue()).hexdigest(),str(day))
+        report_key=("msk-v3",hashlib.sha256(f.getvalue()).hexdigest(),str(day))
         if st.button('Generate MSK response PDF',key='generate_full_squad'):
             try:
                 with st.spinner('Building squad report...'):
@@ -417,7 +442,7 @@ if page in ['Overview','Longitudinal Trends','Squad Monitoring','Player Analysis
             except Exception as exc:
                 st.error('Report generation failed: '+str(exc))
         if st.session_state.get('full_squad_key')==report_key:
-            st.download_button('Download MSK response PDF',st.session_state['full_squad_pdf'],'SCFC_Full_Squad_Longitudinal.pdf','application/pdf')
+            st.download_button('Download MSK response PDF',st.session_state['full_squad_pdf'],f'SCFC_MSK_Response_{pd.Timestamp(day):%Y-%m-%d}.pdf','application/pdf')
 if page=='Overview':
     st.subheader('Daily monitoring overview')
     summary(review)
