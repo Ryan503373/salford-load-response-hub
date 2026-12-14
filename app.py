@@ -144,11 +144,11 @@ with b:
     st.markdown('<div class="welcome-eyebrow">SALFORD CITY FC / PERFORMANCE DEPARTMENT</div>',unsafe_allow_html=True)
     st.title('Load Response Hub')
 st.divider()
-pages={'Welcome':'home','Overview':'dashboard','Individual Markers':'insights','Post-Match Response':'monitor_heart','Squad Monitoring':'groups','Player Analysis':'person_search','Longitudinal Trends':'timeline','Left v Right':'compare_arrows'}
+pages={'Welcome':'home','Overview':'dashboard','Player Overview':'insights','Post-Match Response':'monitor_heart','Squad Monitoring':'groups','Player Analysis':'person_search','Longitudinal Trends':'timeline','Left v Right':'compare_arrows'}
 if 'load_page' not in st.session_state: st.session_state.load_page='Welcome'
 def go(p): st.session_state.load_page=p
 with st.sidebar.container(key='report_navigation'):
-    for section, names in [('',['Welcome']),('Monitoring',['Overview','Individual Markers','Post-Match Response','Squad Monitoring']),('Player Analysis',['Player Analysis','Longitudinal Trends','Left v Right'])]:
+    for section, names in [('',['Welcome']),('Monitoring',['Overview','Player Overview','Post-Match Response','Squad Monitoring']),('Player Analysis',['Player Analysis','Longitudinal Trends','Left v Right'])]:
         if section: st.subheader(section)
         for p in names:
             st.button(p,icon=':material/'+pages[p]+':',key='nav_'+p,use_container_width=True,type='primary' if st.session_state.load_page==p else 'secondary',on_click=go,args=(p,))
@@ -165,7 +165,7 @@ st.sidebar.divider()
 f=st.sidebar.file_uploader('Load response workbook',type=['xlsx'])
 if page=='Welcome':
     with st.container(key='home_page_grid'):
-        for section,names in [('Monitoring',['Overview','Individual Markers','Post-Match Response','Squad Monitoring']),('Player Analysis',['Player Analysis','Longitudinal Trends','Left v Right'])]:
+        for section,names in [('Monitoring',['Overview','Player Overview','Post-Match Response','Squad Monitoring']),('Player Analysis',['Player Analysis','Longitudinal Trends','Left v Right'])]:
             st.subheader(section)
             for col,p in zip(st.columns(len(names)),names):
                 with col:
@@ -261,7 +261,8 @@ def marker_card(q,title,cols,games,wide):
 
 def individual_markers():
     import streamlit.components.v1 as components
-    st.header('Individual Markers')
+    heading,export=st.columns([3,1])
+    heading.header('Player Overview')
     a,b,c=st.columns([2,1,1])
     name=a.selectbox('Player',sorted(d.Name.unique()),key='marker_player')
     cols=[m for m in metrics if marker_name(m)]
@@ -290,6 +291,10 @@ def individual_markers():
     cards=''.join(marker_card(q,t,ms,games,i==len(groups)-1 and i%2==0) for i,(t,ms) in enumerate(groups))
     slump=[]
     raw=d[(d.Name==name)&d.Date.between(pd.Timestamp(start),pd.Timestamp(end))]
+    period=f'{start:%d %b %Y} - {end:%d %b %Y}'
+    report=full_squad_pdf(q,raw,cols,q.Date.iloc[-1],None,period=period,labels=tuple(games))
+    export.download_button('Download PDF',report,f'SCFC_Player_Overview_{"_".join(name.split())}_{start}_{end}.pdf',
+                           'application/pdf',icon=':material/download:',type='primary',use_container_width=True)
     for side in ['Left','Right']:
         col='Slump - '+side
         if col in raw:
@@ -311,38 +316,8 @@ def individual_markers():
     </style>"""
     components.html(css+header+'<main>'+cards+'</main>'+''.join(slump),height=1550 if labels else 1320,scrolling=True)
 
-if page=='Individual Markers':
-    individual_markers()
-    st.stop()
-day=st.sidebar.selectbox('Review date',sorted(d.Date.unique(),reverse=True),format_func=lambda x:pd.Timestamp(x).strftime('%d %b %Y'))
-player=st.sidebar.selectbox('Player',sorted(d.Name.unique()))
-metric=st.sidebar.selectbox('Test',metrics)
-prior=daily[daily.Date<day]; current=daily[daily.Date==day]
-rows=[]
-for _,r in current.iterrows():
-    hist=prior[prior.Name==r.Name]
-    for m in metrics:
-        v=r[m]; h=hist[m].dropna(); avg=h.mean(); sd=h.std(); z=(v-avg)/sd if len(h)>=3 and sd>0 else float('nan')
-        if pd.notna(v): rows.append({'Player':r.Name,'Test':m,'Current':v,'Average':avg,'Change':v-avg,'Z':z,'Baseline dates':len(h)})
-review=pd.DataFrame(rows,columns=['Player','Test','Current','Average','Change','Z','Baseline dates'])
-
-review['Status']=[response_status(r.Test,r.Current,r.Average,r.Z) for r in review.itertuples()]
-flag_colours={'Red':'#b72640','Amber':'#935800','Review':'#75401e'}
-flagged_results=review[review.Status.isin(flag_colours)].copy()
-if not flagged_results.empty:
-    flagged_results=flagged_results.sort_values('Status',key=lambda col: col.map({'Red':0,'Amber':1,'Review':2}),kind='stable')
-review_date=pd.Timestamp(day)
-try:
-    results=mens_results(review_date.year-int(review_date.month<7))
-except (OSError,ValueError,TypeError,KeyError,AttributeError):
-    results=[]
-auto_name,match_date,source=resolve(d,day,results)
-fixture_date=match_date.strftime('%d %b %Y') if match_date is not None else ''
-fixtures=[auto_name] if auto_name else []
-st.header(page)
-st.markdown('**'+review_date.strftime('%d %B %Y')+'**'+(' · '+auto_name if auto_name else ''))
 @st.cache_data(show_spinner=False)
-def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fixture_date=''):
+def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fixture_date='',period=None,labels=()):
     from reportlab.pdfgen import canvas
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.utils import ImageReader
@@ -442,94 +417,95 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
             centre(cx,cy-r*.3,''.join(w[0] for w in name.split()[:2]),r*.79,orange)
         c.restoreState()
 
-    opponent_name=fixture if fixture is not None else resolve(raw,day,[])[0]
-    opposition=image('club_badges',badge if badge is not None else badge_key(opponent_name))
-    W,H=landscape(A4)
-    c.setPageSize((W,H))
-    box(0,0,W,H,'#0d1116')
-    box(0,H-4,W,4,orange)
-    centre(W/2,H-82,'PERFORMANCE DEPARTMENT / MATCH DAY REPORT',14,orange)
-    centre(W/2,H-145,'POST-MATCH LOAD RESPONSE',45,white,W-104)
-    box(50,H-370,W-100,192,'#181d24')
-    for cx,club,crest in [(W*.245,'SALFORD CITY FC',logo),(W*.755,(opponent_name or 'Opponent unavailable').upper(),opposition)]:
-        if crest:
-            c.drawImage(ImageReader(io.BytesIO(crest)),cx-58,H-308,116,116,preserveAspectRatio=True,mask='auto')
-        else:
-            centre(cx,H-259,''.join(w[0] for w in club.split()[:3]) if opponent_name else '—',25,grey)
-        centre(cx,H-353,club,17,white,280)
-    centre(W/2,H-263,'VS',30,orange)
-    match_day=pd.to_datetime(fixture_date,format='%d %b %Y',errors='coerce')
-    if pd.notna(match_day):
-        c.setFillColor(colors.HexColor(grey))
-        c.setFont('Helvetica',19)
-        c.drawCentredString(W/2,H-411,match_day.strftime('%d %B %Y'))
-    centre(W/2,H-439,'MSK REVIEW  /  '+pd.Timestamp(day).strftime('%d %B %Y').upper(),12,orange)
-    c.showPage()
-    W=max(landscape(A4)[0],200+len(gs)*91)
-    H=max(landscape(A4)[1],246+len(names)*24)
-    c.setPageSize((W,H))
-    header('MSK RESPONSE  /  SQUAD',date+'   |   Results shown as left / right. The larger drop sets the cell colour.')
-    reds=sum(bool(ranks[n][0]) for n in names)
-    cards=[('PLAYERS TESTED',len(names),white),('TO REVIEW',len(flagged),orange),
-           ('RED',reds,'#ff8190'),('AMBER ONLY',len(flagged)-reds,palette[1])]
-    width=(W-56+6)/4
-    for i,(label,count,col) in enumerate(cards):
-        x=28+i*width
-        box(x,H-131,width-6,42,'#192431')
-        box(x,H-131,3,42,col)
-        txt(x+12,H-117,count,20,col,True)
-        txt(x+49,H-113,label,9,white,True)
-    cw=(W-196)/len(gs)
-    rh=min(33,(H-246)/len(names))
-    def centred(x,y,label,size,col,bold=True):
-        font='Helvetica-Bold' if bold else 'Helvetica'
-        txt(x+(cw-c.stringWidth(label,font,size))/2,y,label,size,col,bold)
-    box(28,H-172,W-56,31,'#293849')
-    txt(39,H-160,'PLAYER',9,orange,True)
-    for j,ms in enumerate(gs):
-        centred(168+j*cw,H-160,titles[ms[0]],9,white)
-    for i,n in enumerate(names):
-        y=H-173-(i+1)*rh
-        bg=['#151c25','#1b2633'][i%2]
-        box(28,y,W-56,rh-1,bg)
-        avatar(n,49,y+(rh-1)/2,min(12,(rh-5)/2))
-        fit(67,y+rh/2-3.5,n,99,10,white,True)
-        if notes[n]: box(28,y,3,rh-1,palette[2 if ranks[n][0] else 1])
+    if period is None:
+        opponent_name=fixture if fixture is not None else resolve(raw,day,[])[0]
+        opposition=image('club_badges',badge if badge is not None else badge_key(opponent_name))
+        W,H=landscape(A4)
+        c.setPageSize((W,H))
+        box(0,0,W,H,'#0d1116')
+        box(0,H-4,W,4,orange)
+        centre(W/2,H-82,'PERFORMANCE DEPARTMENT / MATCH DAY REPORT',14,orange)
+        centre(W/2,H-145,'POST-MATCH LOAD RESPONSE',45,white,W-104)
+        box(50,H-370,W-100,192,'#181d24')
+        for cx,club,crest in [(W*.245,'SALFORD CITY FC',logo),(W*.755,(opponent_name or 'Opponent unavailable').upper(),opposition)]:
+            if crest:
+                c.drawImage(ImageReader(io.BytesIO(crest)),cx-58,H-308,116,116,preserveAspectRatio=True,mask='auto')
+            else:
+                centre(cx,H-259,''.join(w[0] for w in club.split()[:3]) if opponent_name else '—',25,grey)
+            centre(cx,H-353,club,17,white,280)
+        centre(W/2,H-263,'VS',30,orange)
+        match_day=pd.to_datetime(fixture_date,format='%d %b %Y',errors='coerce')
+        if pd.notna(match_day):
+            c.setFillColor(colors.HexColor(grey))
+            c.setFont('Helvetica',19)
+            c.drawCentredString(W/2,H-411,match_day.strftime('%d %B %Y'))
+        centre(W/2,H-439,'MSK REVIEW  /  '+pd.Timestamp(day).strftime('%d %B %Y').upper(),12,orange)
+        c.showPage()
+        W=max(landscape(A4)[0],200+len(gs)*91)
+        H=max(landscape(A4)[1],246+len(names)*24)
+        c.setPageSize((W,H))
+        header('MSK RESPONSE  /  SQUAD',date+'   |   Results shown as left / right. The larger drop sets the cell colour.')
+        reds=sum(bool(ranks[n][0]) for n in names)
+        cards=[('PLAYERS TESTED',len(names),white),('TO REVIEW',len(flagged),orange),
+               ('RED',reds,'#ff8190'),('AMBER ONLY',len(flagged)-reds,palette[1])]
+        width=(W-56+6)/4
+        for i,(label,count,col) in enumerate(cards):
+            x=28+i*width
+            box(x,H-131,width-6,42,'#192431')
+            box(x,H-131,3,42,col)
+            txt(x+12,H-117,count,20,col,True)
+            txt(x+49,H-113,label,9,white,True)
+        cw=(W-196)/len(gs)
+        rh=min(33,(H-246)/len(names))
+        def centred(x,y,label,size,col,bold=True):
+            font='Helvetica-Bold' if bold else 'Helvetica'
+            txt(x+(cw-c.stringWidth(label,font,size))/2,y,label,size,col,bold)
+        box(28,H-172,W-56,31,'#293849')
+        txt(39,H-160,'PLAYER',9,orange,True)
         for j,ms in enumerate(gs):
-            entries={sides[m]:val(v)+('*' if pd.notna(v) and pd.isna(z) else '') for m in ms for v,z,_ in [scores[n,m]]}
-            value=entries.get('') or ' / '.join(entries.get(s,'—') for s in ('L','R'))
-            level=max(scores[n,m][2] for m in ms)
-            x=168+j*cw
-            comparable=any(pd.notna(scores[n,m][1]) for m in ms)
-            if comparable:
-                c.setFillColor(colors.HexColor(palette[level] if level else '#17463c'))
-                c.roundRect(x+4,y+2,cw-8,rh-5,4,fill=1,stroke=0)
-            centred(x,y+rh/2-3.5,value,10,'#201600' if level==1 else white,bool(level))
-    for x,col,label in [(30,'#32836c','GREEN   Within limits'),(175,palette[1],'AMBER   KTW >1 to 2 cm   /   Angles 5–10°'),(460,palette[2],'RED   KTW >2 cm   /   Angles >10°')]:
-        box(x,58,10,10,col);txt(x+15,60,label,8,white,True)
-    txt(30,42,'Drops vs each limb’s earlier season average.    —  No result on review date      *  No earlier result for this limb.    Colour reflects the largest drop with a baseline.',8,grey)
-    c.showPage()
-    W,H=A4
-    comments=[(n,simpleSplit(' '.join(t for _,t in notes[n]),'Helvetica',9,W-129)) for n in flagged]
-    H=max(H,177+sum(47+12*len(lines) for _,lines in comments))
-    c.setPageSize((W,H))
-    header('PLAYERS TO REVIEW',date+'   |   Automated comments based on each player’s earlier testing dates')
-    y=H-95
-    if not comments: txt(32,y-18,'No measured drops reached the review threshold.',11,white,True)
-    for n,lines in comments:
-        height=40+12*len(lines)
-        box(28,y-height,W-56,height,'#192431')
-        level=2 if ranks[n][0] else 1
-        box(28,y-height,4,height,palette[level])
-        avatar(n,60,y-height/2,19)
-        fit(88,y-20,n,W-190,11,white,True)
-        txt(W-89,y-20,status(n),9,'#ff8188' if level==2 else palette[1],True)
-        for i,line in enumerate(lines): txt(88,y-36-12*i,line,9)
-        y-=height+7
-    unavailable=sum(all(pd.isna(scores[n,m][1]) for m in metrics) for n in names)
-    txt(30,55,f'Players without comparable results: {unavailable}. Missing tests cannot trigger a flag.',8,grey)
-    txt(30,41,'Flags describe changes in test results. They do not predict injury.',8,grey)
-    c.showPage()
+            centred(168+j*cw,H-160,titles[ms[0]],9,white)
+        for i,n in enumerate(names):
+            y=H-173-(i+1)*rh
+            bg=['#151c25','#1b2633'][i%2]
+            box(28,y,W-56,rh-1,bg)
+            avatar(n,49,y+(rh-1)/2,min(12,(rh-5)/2))
+            fit(67,y+rh/2-3.5,n,99,10,white,True)
+            if notes[n]: box(28,y,3,rh-1,palette[2 if ranks[n][0] else 1])
+            for j,ms in enumerate(gs):
+                entries={sides[m]:val(v)+('*' if pd.notna(v) and pd.isna(z) else '') for m in ms for v,z,_ in [scores[n,m]]}
+                value=entries.get('') or ' / '.join(entries.get(s,'—') for s in ('L','R'))
+                level=max(scores[n,m][2] for m in ms)
+                x=168+j*cw
+                comparable=any(pd.notna(scores[n,m][1]) for m in ms)
+                if comparable:
+                    c.setFillColor(colors.HexColor(palette[level] if level else '#17463c'))
+                    c.roundRect(x+4,y+2,cw-8,rh-5,4,fill=1,stroke=0)
+                centred(x,y+rh/2-3.5,value,10,'#201600' if level==1 else white,bool(level))
+        for x,col,label in [(30,'#32836c','GREEN   Within limits'),(175,palette[1],'AMBER   KTW >1 to 2 cm   /   Angles 5–10°'),(460,palette[2],'RED   KTW >2 cm   /   Angles >10°')]:
+            box(x,58,10,10,col);txt(x+15,60,label,8,white,True)
+        txt(30,42,'Drops vs each limb’s earlier season average.    —  No result on review date      *  No earlier result for this limb.    Colour reflects the largest drop with a baseline.',8,grey)
+        c.showPage()
+        W,H=A4
+        comments=[(n,simpleSplit(' '.join(t for _,t in notes[n]),'Helvetica',9,W-129)) for n in flagged]
+        H=max(H,177+sum(47+12*len(lines) for _,lines in comments))
+        c.setPageSize((W,H))
+        header('PLAYERS TO REVIEW',date+'   |   Automated comments based on each player’s earlier testing dates')
+        y=H-95
+        if not comments: txt(32,y-18,'No measured drops reached the review threshold.',11,white,True)
+        for n,lines in comments:
+            height=40+12*len(lines)
+            box(28,y-height,W-56,height,'#192431')
+            level=2 if ranks[n][0] else 1
+            box(28,y-height,4,height,palette[level])
+            avatar(n,60,y-height/2,19)
+            fit(88,y-20,n,W-190,11,white,True)
+            txt(W-89,y-20,status(n),9,'#ff8188' if level==2 else palette[1],True)
+            for i,line in enumerate(lines): txt(88,y-36-12*i,line,9)
+            y-=height+7
+        unavailable=sum(all(pd.isna(scores[n,m][1]) for m in metrics) for n in names)
+        txt(30,55,f'Players without comparable results: {unavailable}. Missing tests cannot trigger a flag.',8,grey)
+        txt(30,41,'Flags describe changes in test results. They do not predict injury.',8,grey)
+        c.showPage()
     def plot(q,ms,x,y,w,h):
         c.saveState()
         severity=max(scores[n,m][2] for m in ms)
@@ -553,7 +529,8 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
         pad=max((hi-lo)*.12,.5)
         lo-=pad
         hi+=pad
-        l=x+36; b=y+53; pw=w-49; ph=h-88
+        extra=49 if labels else 0
+        l=x+36; b=y+53+extra; pw=w-49; ph=h-88-extra
         def ordinate(v):
             return b+ph*(float(v)-lo)/(hi-lo)
         for k in range(4):
@@ -564,11 +541,26 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
             txt(x+7,yy-2,f'{lo+(hi-lo)*k/3:.1f}',7,grey)
         dates=list(q.Date)
         span=max(1,(dates[-1]-dates[0]).days)
-        txt(l,b-11,dates[0].strftime('%d %b'),7,grey)
-        if len(dates)>1:
-            txt(l+pw-25,b-11,dates[-1].strftime('%d %b'),7,grey)
-        if len(dates)>4:
-            txt(l+pw/2-12,b-11,(dates[0]+(dates[-1]-dates[0])/2).strftime('%d %b'),7,grey)
+        def point_x(i):
+            if labels:
+                return l+pw*(i+.5)/len(dates)
+            return l+pw*(dates[i]-dates[0]).days/span if len(dates)>1 else l+pw/2
+        if labels:
+            for i,dt in enumerate(dates):
+                label=labels[i] or dt.strftime('%d %b')
+                c.saveState()
+                c.translate(point_x(i)+2,b-5)
+                c.rotate(76)
+                c.setFillColor(colors.HexColor(grey))
+                c.setFont('Helvetica',min(7,pw/len(dates)*.85,59/max(1,c.stringWidth(label,'Helvetica',1))))
+                c.drawRightString(0,0,label)
+                c.restoreState()
+        else:
+            txt(l,b-11,dates[0].strftime('%d %b'),7,grey)
+            if len(dates)>1:
+                txt(l+pw-25,b-11,dates[-1].strftime('%d %b'),7,grey)
+            if len(dates)>4:
+                txt(l+pw/2-12,b-11,(dates[0]+(dates[-1]-dates[0])/2).strftime('%d %b'),7,grey)
         averages=q.loc[q.Date<day,ms].mean()
         for j,m in enumerate(ms):
             col=white if sides[m]=='L' else orange
@@ -593,11 +585,11 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
             c.setFillColor(colors.HexColor(col))
             c.setLineWidth(2.5 if left else 1.5)
             prev=None
-            for dt,v in zip(dates,q[m]):
+            for i,(dt,v) in enumerate(zip(dates,q[m])):
                 if pd.isna(v):
                     prev=None
                     continue
-                xx=l+pw*(dt-dates[0]).days/span if len(dates)>1 else l+pw/2
+                xx=point_x(i)
                 yy=ordinate(v)
                 if prev: c.line(*prev,xx,yy)
                 c.circle(xx,yy,(3 if left else 2)+(dt==day),fill=1,stroke=0)
@@ -610,7 +602,11 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
     for n in names:
         q=histories[n]
         tag=status(n) or ('No flagged drops' if any(pd.notna(scores[n,m][1]) for m in metrics) else 'No comparable results')
-        header(n.upper(),f'{date}   |   {tag}   |   {len(q)} testing dates   |   Dashed lines show each limb’s average before the review date',n)
+        if period:
+            header(n.upper(),f'PLAYER OVERVIEW   |   {period}   |   {len(q)} testing dates   |   {tag}',n)
+            txt(28,H-89,f'Latest test {date}   |   Dashed lines show prior averages'+('   |   Opposition at MD+2' if labels else ''),8,grey)
+        else:
+            header(n.upper(),f'{date}   |   {tag}   |   {len(q)} testing dates   |   Dashed lines show each limb’s average before the review date',n)
         for j,ms in enumerate(gs):
             x=28+(j%2)*273
             y=H-90-(j//2+1)*step
@@ -623,6 +619,36 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
                 fit(30,55-13*i,'Slump '+side+' history   |   '+(', '.join(f'{k}: {v}' for k,v in counts.items()) or 'No records'),W-60,8,grey)
         c.showPage()
     c.save();return out.getvalue()
+if page=='Player Overview':
+    individual_markers()
+    st.stop()
+day=st.sidebar.selectbox('Review date',sorted(d.Date.unique(),reverse=True),format_func=lambda x:pd.Timestamp(x).strftime('%d %b %Y'))
+player=st.sidebar.selectbox('Player',sorted(d.Name.unique()))
+metric=st.sidebar.selectbox('Test',metrics)
+prior=daily[daily.Date<day]; current=daily[daily.Date==day]
+rows=[]
+for _,r in current.iterrows():
+    hist=prior[prior.Name==r.Name]
+    for m in metrics:
+        v=r[m]; h=hist[m].dropna(); avg=h.mean(); sd=h.std(); z=(v-avg)/sd if len(h)>=3 and sd>0 else float('nan')
+        if pd.notna(v): rows.append({'Player':r.Name,'Test':m,'Current':v,'Average':avg,'Change':v-avg,'Z':z,'Baseline dates':len(h)})
+review=pd.DataFrame(rows,columns=['Player','Test','Current','Average','Change','Z','Baseline dates'])
+
+review['Status']=[response_status(r.Test,r.Current,r.Average,r.Z) for r in review.itertuples()]
+flag_colours={'Red':'#b72640','Amber':'#935800','Review':'#75401e'}
+flagged_results=review[review.Status.isin(flag_colours)].copy()
+if not flagged_results.empty:
+    flagged_results=flagged_results.sort_values('Status',key=lambda col: col.map({'Red':0,'Amber':1,'Review':2}),kind='stable')
+review_date=pd.Timestamp(day)
+try:
+    results=mens_results(review_date.year-int(review_date.month<7))
+except (OSError,ValueError,TypeError,KeyError,AttributeError):
+    results=[]
+auto_name,match_date,source=resolve(d,day,results)
+fixture_date=match_date.strftime('%d %b %Y') if match_date is not None else ''
+fixtures=[auto_name] if auto_name else []
+st.header(page)
+st.markdown('**'+review_date.strftime('%d %B %Y')+'**'+(' · '+auto_name if auto_name else ''))
 from msk import player_history, review_grid, side_difference
 
 def summary(frame):
@@ -744,4 +770,5 @@ else:
         show(side_difference(q, right, left))
     else:
         show(q[['Date']+cols])
+
 
