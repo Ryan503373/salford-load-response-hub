@@ -128,9 +128,7 @@ def authenticated(secret):
 
 secret=configured_password()
 admin=authenticated(secret)
-viewer=configured_password('VIEWER_PASSWORD')
-signed_in=admin or authenticated(viewer)
-if not signed_in and '_admin_tag' in st.session_state:
+if not admin and '_admin_tag' in st.session_state:
     logout()
 if st.session_state.get('load_page') not in (*pages,'Admin'):
     go('Home')
@@ -143,25 +141,22 @@ if page=='Home':
     with st.container(key='home_page_grid'):
         for col,(p,icon) in zip(st.columns(2),pages.items()):
             col.button(p,icon=':material/'+icon+':',key='launch_'+p,use_container_width=True,on_click=go,args=(p,))
-    if not signed_in:
-        st.caption('Select a report to sign in. Manage uploads in Admin.')
-        st.stop()
-if signed_in:
+if admin:
     st.sidebar.button('Sign out',on_click=logout,icon=':material/logout:',use_container_width=True)
 if page=='Home': st.stop()
-if not signed_in or (page=='Admin' and not admin):
+if page=='Admin' and not admin:
     st.subheader(page)
     if not secret:
         st.info('Admin access is awaiting configuration.')
         st.stop()
     with st.form('admin_login',clear_on_submit=True):
-        attempt=st.text_input('Admin password' if page=='Admin' else 'Staff password',type='password')
+        attempt=st.text_input('Admin password',type='password')
         submit=st.form_submit_button('Sign in',type='primary')
     if submit:
         now=time.monotonic()
         if now<st.session_state.get('_retry_after',0):
             st.warning('Please wait before trying again.')
-        elif hmac.compare_digest(attempt.encode(),secret.encode()) or (page!="Admin" and viewer and hmac.compare_digest(attempt.encode(),viewer.encode())):
+        elif hmac.compare_digest(attempt.encode(),secret.encode()):
             st.session_state['_admin_tag']=hashlib.sha256(attempt.encode()).digest()
             st.session_state.pop('_failures',None)
             st.rerun()
@@ -189,7 +184,7 @@ def storage(payload=None,metadata=False):
         headers['Prefer']='resolution=merge-duplicates,return=minimal'
         query='on_conflict=singleton'
     else:
-        query='singleton=eq.1&select=revision,filename,published_at'+('' if metadata else ',content_base64')
+        query='singleton=eq.1&public_reports=is.true&select=revision,filename,published_at'+('' if metadata else ',content_base64')
     req=Request(url+'/rest/v1/msk_workbook?'+query,headers=headers,
                 data=json.dumps(payload).encode() if payload is not None else None)
     with urlopen(req,timeout=30) as response:
@@ -202,10 +197,8 @@ def load(data):
         raise ValueError
     for header in (0,1):
         try:
-            if data.startswith(b'PK'):
-                d=pd.read_excel(io.BytesIO(data),sheet_name='Raw Data',header=header)
-            else:
-                d=pd.read_csv(io.BytesIO(data),header=header,encoding='utf-8-sig')
+            if data.startswith(b'PK') or b'\x00' in data: raise ValueError
+            d=pd.read_csv(io.BytesIO(data),header=header,encoding='utf-8-sig')
         except pd.errors.ParserError:
             continue
         d.columns=d.columns.str.strip()
@@ -245,11 +238,12 @@ if page=='Admin':
             st.caption(pd.Timestamp(current['published_at']).tz_convert('Europe/London').strftime('Published %d %b %Y at %H:%M %Z'))
         else:
             st.info('No file published yet.')
-    upload=st.file_uploader('Upload the complete testing history',type=['csv','xlsx'],key='upload_'+str(st.session_state.get('upload_id',0)))
-    st.caption('Use a UTF-8 CSV or the Raw Data worksheet. Include Name, Date and MSK marker columns.')
+    upload=st.file_uploader('Upload Markers CSV',type=['csv'],key='upload_'+str(st.session_state.get('upload_id',0)))
+    st.caption('Use a UTF-8 CSV with the complete testing history. Include Name, Date and MSK marker columns.')
     if upload:
         data=upload.getvalue()
         try:
+            if not upload.name.lower().endswith('.csv'): raise ValueError
             preview,tests=load(data)
         except Exception:
             st.error('Could not validate this file. Check the headings, names, dates, numeric marker results and 20 MB size limit. The saved file is unchanged.')
@@ -260,10 +254,11 @@ if page=='Admin':
         c.metric('Latest test',preview.Date.max().strftime('%d %b %Y'))
         st.dataframe(preview[['Name','Date']+tests].sort_values('Date',ascending=False).head(5),hide_index=True)
         if current: st.warning('Publishing replaces the entire shared file, including earlier test dates.')
-        if st.button('Replace shared file' if current else 'Publish shared file',type='primary',key='publish_'+hashlib.sha256(data).hexdigest()):
+        st.warning('Anyone who opens this public hub can view player names, MSK results and slump findings and download PDFs. Only publish data approved for public release.')
+        if st.button('Replace public reports' if current else 'Publish public reports',type='primary',key='publish_'+hashlib.sha256(data).hexdigest()):
             revision=str(uuid.uuid4())
             try:
-                storage({'singleton':1,'revision':revision,'filename':upload.name,
+                storage({'singleton':1,'public_reports':True,'revision':revision,'filename':upload.name,
                          'published_at':pd.Timestamp.now(tz='UTC').isoformat(),
                          'content_base64':base64.b64encode(data).decode()})
                 if storage(metadata=True)['revision']!=revision: raise ValueError
@@ -278,7 +273,7 @@ if page=='Admin':
 try:
     current=storage(metadata=True)
     if not current:
-        st.info('An administrator needs to publish the first file in Admin.')
+        st.info('No Markers CSV has been published yet.')
         st.stop()
     if st.session_state.get('revision')!=current['revision']:
         snapshot=storage()
@@ -977,4 +972,5 @@ if page=='Post-Match Response':
     summary(review)
     frame=review
     show(frame); st.subheader('Slump findings');st.dataframe(d.loc[d.Date==day,['Name','Game','Slump - Right','Slump - Left']],hide_index=True)
+
 
