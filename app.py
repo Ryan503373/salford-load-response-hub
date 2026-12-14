@@ -341,32 +341,78 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
     txt(30,41,'Flags describe changes in test results. They do not predict injury.',8,grey)
     c.showPage()
     def plot(q,ms,x,y,w,h):
-        c.setFillColor(colors.HexColor('#151c25'));c.rect(x,y,w,h,fill=1,stroke=0)
-        title=titles[ms[0]]
-        c.setFillColor(colors.HexColor('#263343'));c.rect(x,y+h-23,w,23,fill=1,stroke=0)
-        fit(x+8,y+h-15,title,w-16,10,orange,True)
+        c.saveState()
+        severity=max(scores[n,m][2] for m in ms)
+        accent=['#344456','#ffc15b','#ff586b'][severity]
+        box(x,y,w,h,'#151e29')
+        box(x,y+h-25,w,25,'#233143')
+        fit(x+10,y+h-17,titles[ms[0]],w-92,11,white,True)
+        if severity:
+            c.setFillColor(colors.HexColor(accent))
+            c.roundRect(x+w-65,y+h-20,55,15,4,fill=1,stroke=0)
+            txt(x+w-(46 if severity==2 else 52),y+h-15,'RED' if severity==2 else 'AMBER',8,'#111821',True)
+        c.setStrokeColor(colors.HexColor(accent))
+        c.setLineWidth(2.3 if severity else .6)
+        c.rect(x,y,w,h,stroke=1,fill=0)
         allv=q[ms].stack()
-        if allv.empty: txt(x+8,y+h/2,'No recorded results',9,grey);return
-        lo=float(allv.min());hi=float(allv.max());pad=max((hi-lo)*.12,.5);lo-=pad;hi+=pad
-        l=x+35;b=y+29;pw=w-45;ph=h-55
+        if allv.empty:
+            txt(x+10,y+h/2,'No recorded results',9,grey)
+            c.restoreState()
+            return
+        lo=float(allv.min()); hi=float(allv.max())
+        pad=max((hi-lo)*.12,.5)
+        lo-=pad
+        hi+=pad
+        l=x+36; b=y+53; pw=w-49; ph=h-88
+        def ordinate(v):
+            return b+ph*(float(v)-lo)/(hi-lo)
         for k in range(4):
-            yy=b+ph*k/3;c.setStrokeColor(colors.HexColor('#39434c'));c.line(l,yy,l+pw,yy);txt(x+3,yy-2,f'{lo+(hi-lo)*k/3:.1f}',6,grey)
-        dates=list(q.Date); span=max(1,(dates[-1]-dates[0]).days)
+            yy=b+ph*k/3
+            c.setStrokeColor(colors.HexColor('#354354'))
+            c.setLineWidth(.55)
+            c.line(l,yy,l+pw,yy)
+            txt(x+7,yy-2,f'{lo+(hi-lo)*k/3:.1f}',7,grey)
+        dates=list(q.Date)
+        span=max(1,(dates[-1]-dates[0]).days)
+        txt(l,b-11,dates[0].strftime('%d %b'),7,grey)
+        if len(dates)>1:
+            txt(l+pw-25,b-11,dates[-1].strftime('%d %b'),7,grey)
+        if len(dates)>4:
+            txt(l+pw/2-12,b-11,(dates[0]+(dates[-1]-dates[0])/2).strftime('%d %b'),7,grey)
+        averages=q.loc[q.Date<day,ms].mean()
         for j,m in enumerate(ms):
             col=white if sides[m]=='L' else orange
-            c.setStrokeColor(colors.HexColor(col));c.setFillColor(colors.HexColor(col));c.setLineWidth(3 if sides[m]=='L' else 1.5)
-            prev=None
-            for _,row in q.iterrows():
-                v=row[m]
-                if pd.isna(v): prev=None;continue
-                xx=l+pw*(row.Date-dates[0]).days/span;yy=b+ph*(float(v)-lo)/(hi-lo)
-                if prev: c.line(*prev,xx,yy)
-                c.circle(xx,yy,3 if sides[m]=='L' else 2,fill=1,stroke=0);prev=(xx,yy)
+            avg=averages[m]
+            if pd.notna(avg):
+                c.setStrokeColor(colors.HexColor(col))
+                c.setDash([4,6],5*j)
+                c.setLineWidth(1)
+                c.line(l,ordinate(avg),l+pw,ordinate(avg))
+                c.setDash()
             v,z,level=scores[n,m]
-            label={'L':'Left','R':'Right','':'Result'}[sides[m]]+' '+val(v)
-            if level: label+=f'  ({z:.2f} SD)'
-            fit(x+8+j*w/len(ms),y+5,label,w/len(ms)-12,8,col,True)
-        txt(l,b-11,dates[0].strftime('%d %b'),7,grey);txt(l+pw-30,b-11,dates[-1].strftime('%d %b'),7,grey)
+            label={'L':'Left','R':'Right','':'Result'}[sides[m]]
+            cx=x+10+j*w/len(ms)
+            fit(cx,y+23,f'{label}   {val(v)}',w/len(ms)-17,9,col,True)
+            detail='Avg  '+val(avg)
+            if pd.notna(z): detail+=f'    {z:+.2f} SD'
+            fit(cx,y+9,detail,w/len(ms)-17,8,accent if level else grey,bool(level))
+        for m in ms:
+            left=sides[m]=='L'
+            col=white if left else orange
+            c.setStrokeColor(colors.HexColor(col))
+            c.setFillColor(colors.HexColor(col))
+            c.setLineWidth(2.5 if left else 1.5)
+            prev=None
+            for dt,v in zip(dates,q[m]):
+                if pd.isna(v):
+                    prev=None
+                    continue
+                xx=l+pw*(dt-dates[0]).days/span if len(dates)>1 else l+pw/2
+                yy=ordinate(v)
+                if prev: c.line(*prev,xx,yy)
+                c.circle(xx,yy,(3 if left else 2)+(dt==day),fill=1,stroke=0)
+                prev=(xx,yy)
+        c.restoreState()
     rows=max(1,math.ceil(len(gs)/2))
     H=max(A4[1],160+rows*127)
     c.setPageSize((W,H))
@@ -374,14 +420,12 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
     for n in names:
         q=histories[n]
         tag=status(n) or ('No flagged drops' if any(pd.notna(scores[n,m][1]) for m in metrics) else 'No comparable results')
-        header(n.upper(),f'{date}   |   {tag}   |   {len(q)} testing dates   |   Values below charts are for the review date')
+        header(n.upper(),f'{date}   |   {tag}   |   {len(q)} testing dates   |   Dashed lines show each limb’s average before the review date')
         for j,ms in enumerate(gs):
             x=28+(j%2)*273
             y=H-90-(j//2+1)*step
             w=539 if j==len(gs)-1 and j%2==0 else 266
             plot(q,ms,x,y,w,step-9)
-            level=max(scores[n,m][2] for m in ms)
-            if level: box(x,y,4,step-9,palette[level])
         for i,side in enumerate(['Left','Right']):
             col='Slump - '+side
             if col in raw:
@@ -433,7 +477,7 @@ if page in ['Overview','Longitudinal Trends','Squad Monitoring','Player Analysis
     with st.expander('MSK Response Report',expanded=True):
         st.caption('Only players with a KTW, SLR, AKE, MHFAKE or hip internal rotation result on the review date are included. Drops only: amber from 1.5 SD and red from 2 SD below the player’s average.')
         import hashlib
-        report_key=("msk-v3",hashlib.sha256(f.getvalue()).hexdigest(),str(day))
+        report_key=("msk-v4",hashlib.sha256(f.getvalue()).hexdigest(),str(day))
         if st.button('Generate MSK response PDF',key='generate_full_squad'):
             try:
                 with st.spinner('Building squad report...'):
