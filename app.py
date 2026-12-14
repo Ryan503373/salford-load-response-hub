@@ -283,6 +283,21 @@ def marker_card(q,title,cols,games):
             f'<span style="background:{accent}">{flag}</span></div>'
             f'<article><div style="min-width:{max(850,width-140)}px">{"".join(svg)}</svg></div></article></section>')
 
+def player_picture(name):
+    from PIL import Image
+    import base64
+    face=portrait(name)
+    if face:
+        try:
+            with Image.open(io.BytesIO(face)) as photo:
+                photo.load()
+                mime=Image.MIME[photo.format]
+            encoded=base64.b64encode(face).decode('ascii')
+            return face,f'<img alt="" src="data:{mime};base64,{encoded}" style="width:100%;height:100%;object-fit:cover;object-position:center top;border-radius:50%;display:block">'
+        except (OSError,ValueError,KeyError):
+            pass
+    return b'',escape(''.join(w[0] for w in name.split())[:2].upper())
+
 def individual_markers():
     import streamlit.components.v1 as components
     heading,export=st.columns([3,1])
@@ -308,14 +323,14 @@ def individual_markers():
     if labels:
         st.caption('Every fixture in range is shown. Dots show MD+2 tests, including those from games just before the range. A date alone indicates an unmatched test. Scroll across for more games.')
     st.caption('Dashed lines and flags use earlier testing dates within the selected range. White = left · Orange = right.')
-    initials=escape(''.join(w[0] for w in name.split())[:2].upper())
-    header=f'<header><i>{initials}</i><strong>SALFORD CITY FC / PERFORMANCE DEPARTMENT</strong><h2>{escape(name.upper())}</h2>Latest test · {q.Date.iloc[-1]:%d %b %Y} &nbsp; | &nbsp; {len(q)} testing dates</header>'
+    face,picture=player_picture(name)
+    header=f'<header><i>{picture}</i><strong>SALFORD CITY FC / PERFORMANCE DEPARTMENT</strong><h2>{escape(name.upper())}</h2>Latest test · {q.Date.iloc[-1]:%d %b %Y} &nbsp; | &nbsp; {len(q)} testing dates</header>'
     groups=[(title,[m for m in cols if marker_name(m)==title]) for title in MARKERS]
     groups=[g for g in groups if g[1]]
     slump=[]
     raw=d[(d.Name==name)&d.Date.between(pd.Timestamp(start),pd.Timestamp(end))]
     period=f'{start:%d %b %Y} - {end:%d %b %Y}'
-    report=full_squad_pdf(q,raw,cols,q.Date.iloc[-1],None,period=period,labels=tuple(games.items()))
+    report=full_squad_pdf(q,raw,cols,q.Date.iloc[-1],None,period=period,labels=tuple(games.items()),player_face=face)
     export.download_button('Download PDF',report,f'SCFC_Player_Overview_{"_".join(name.split())}_{start}_{end}.pdf',
                            'application/pdf',icon=':material/download:',type='primary',use_container_width=True)
     for side in ['Left','Right']:
@@ -375,7 +390,7 @@ def individual_markers():
             st.markdown(line,unsafe_allow_html=True)
 
 @st.cache_data(show_spinner=False)
-def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fixture_date='',period=None,labels=()):
+def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fixture_date='',period=None,labels=(),player_face=None):
     from reportlab.pdfgen import canvas
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.utils import ImageReader
@@ -459,7 +474,7 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
         txt(cx-c.stringWidth(label,'Helvetica-Bold',size)/2,y,label,size,col,True)
 
     def avatar(name,cx,cy,r):
-        face=portrait(name)
+        face=player_face if period and player_face is not None else portrait(name)
         c.saveState()
         c.setFillColor(colors.HexColor('#2b3b4e'))
         c.circle(cx,cy,r,fill=1,stroke=0)
@@ -881,6 +896,7 @@ else:
         show(side_difference(q, right, left))
     else:
         show(q[['Date']+cols])
+
 
 
 
