@@ -216,7 +216,7 @@ def match_labels(dates,start,end):
 def fixture_rows(q,axis):
     return q.set_index('Date').reindex(list(axis)).rename_axis('Date').reset_index()
 
-def marker_card(q,title,cols,games,wide):
+def marker_card(q,title,cols,games):
     import re
     def side(m):
         match=re.search(r'[\s_–-]+(left|right|l|r)$',m.strip(),re.I)
@@ -228,8 +228,8 @@ def marker_card(q,title,cols,games,wide):
         q=fixture_rows(q,games)
         games=list(games.values())
     dates=list(q.Date)
-    width=max(960 if wide else 460,90+len(q)*(45 if games else 12))
-    bottom=355 if games else 230
+    width=max(1120,90+len(q)*(21 if games else 12))
+    bottom=365 if games else 230
     low=q[cols].min().min()
     high=q[cols].max().max()
     if pd.isna(low):
@@ -272,15 +272,16 @@ def marker_card(q,title,cols,games,wide):
                 continue
             pos=f'{x(i)} {y(v)}'
             if prev:
-                svg.append(f'<path d="M{prev} L{pos}" stroke="{colour}" stroke-width="{2 if limb=="Right" else 3}"/>')
+                svg.append(f'<path d="M{prev} L{pos}" stroke="{colour}" stroke-width="{3 if limb=="Right" else 4}"/>')
             game=escape(str(games[i])) if games else ''
             tip=f'{dates[i]:%d %b %Y} · {limb} {fmt(v)}'+(f' · {game} ({dates[i]-pd.Timedelta(days=2):%d %b})' if game else '')
-            svg.append(f'<circle cx="{x(i)}" cy="{y(v)}" r="{4 if limb=="Right" else 5}" fill="{colour}"><title>{tip}</title></circle>')
+            svg.append(f'<circle cx="{x(i)}" cy="{y(v)}" r="{5 if limb=="Right" else 6}" fill="{colour}"><title>{tip}</title></circle>')
             prev=pos
     accent=['#344456','#ffc15b','#ff586b'][severity]
     flag=['','AMBER','RED'][severity]
-    return (f'<section style="border-color:{accent}"><b>{title}<span style="background:{accent}">{flag}</span></b>'
-            f'<article><div style="min-width:{width if games else 300}px;max-width:{width}px;margin:auto">{"".join(svg)}</svg></div></article><footer>{"".join(details)}</footer></section>')
+    return (f'<section style="border-color:{accent}"><div class="bar"><b>{title}</b>{"".join(details)}'
+            f'<span style="background:{accent}">{flag}</span></div>'
+            f'<article><div style="min-width:{max(850,width-140)}px">{"".join(svg)}</svg></div></article></section>')
 
 def individual_markers():
     import streamlit.components.v1 as components
@@ -303,7 +304,7 @@ def individual_markers():
     if q.empty:
         st.info('No tests in this date range.')
         return
-    games=match_labels(q.Date,start,end) if labels else []
+    games=match_labels(q.Date,start,end) if labels else {}
     if labels:
         st.caption('Every fixture in range is shown. Dots show MD+2 tests, including those from games just before the range. A date alone indicates an unmatched test. Scroll across for more games.')
     st.caption('Dashed lines and flags use earlier testing dates within the selected range. White = left · Orange = right.')
@@ -311,7 +312,6 @@ def individual_markers():
     header=f'<header><i>{initials}</i><strong>SALFORD CITY FC / PERFORMANCE DEPARTMENT</strong><h2>{escape(name.upper())}</h2>Latest test · {q.Date.iloc[-1]:%d %b %Y} &nbsp; | &nbsp; {len(q)} testing dates</header>'
     groups=[(title,[m for m in cols if marker_name(m)==title]) for title in MARKERS]
     groups=[g for g in groups if g[1]]
-    cards=''.join(marker_card(q,t,ms,games,i==len(groups)-1 and i%2==0) for i,(t,ms) in enumerate(groups))
     slump=[]
     raw=d[(d.Name==name)&d.Date.between(pd.Timestamp(start),pd.Timestamp(end))]
     period=f'{start:%d %b %Y} - {end:%d %b %Y}'
@@ -328,16 +328,51 @@ def individual_markers():
     header{border-bottom:2px solid #ff913d;padding:12px 0 18px;margin-bottom:16px}
     i{float:left;border-radius:50%;background:#29394b;font:bold 22px/60px Arial;width:60px;text-align:center;margin-right:14px}
     strong,i{color:#ff913d;letter-spacing:1px} h2{margin:4px 0;color:white}
-    main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-    section{background:#151e29;border:2px solid #344456;min-width:0}
-    section:last-child:nth-child(odd){grid-column:1/-1}
-    b{display:block;background:#233143;padding:10px 14px;color:white;font-size:16px}
-    span{float:right;color:#111821;border-radius:5px;font-size:12px;padding:3px 18px}span:empty{display:none}
-    article{overflow-x:auto}svg{display:block;width:100%}text{fill:#b9c5d4;font-size:12px}
-    footer{display:flex;padding:12px;font:bold 15px Arial}footer div{flex:1}small{display:block;margin-top:5px}
-    p{margin:10px} @media(max-width:760px){main{display:block}section{margin-bottom:12px}}
+    section{background:#151e29;border:2px solid #344456}
+    .bar{display:grid;grid-template-columns:1fr 1.45fr 1.45fr 80px;align-items:center;background:#233143;
+         padding:10px 14px;color:white;font:bold 16px Arial;gap:8px;min-height:26px}
+    small{font:14px Arial;margin-left:16px}
+    span{text-align:center;color:#111821;border-radius:5px;font-size:12px;padding:4px 8px}span:empty{visibility:hidden}
+    article{overflow-x:auto;scrollbar-color:#52647a #151e29}
+    svg{display:block;width:100%}text{fill:#b9c5d4;font-size:13px}
+    circle:hover{stroke:#ffb573;stroke-width:3px;cursor:crosshair}
+    body{margin:0}header{margin:0}
+    @media(max-width:940px){small{display:block;margin:4px 0 0;font-size:12px}}
+    @media(max-width:600px){.bar{grid-template-columns:1fr 1fr;font-size:14px}.bar b{grid-column:1}.bar span{grid-column:2;grid-row:1;justify-self:end}}
     </style>"""
-    components.html(css+header+'<main>'+cards+'</main>'+''.join(slump),height=1720 if labels else 1320,scrolling=True)
+    components.html(css+header,height=104)
+    for heading,tests in [('Mobility & Flexibility',MARKERS[:3]),('Hamstring & Hip',MARKERS[3:])]:
+        selected=[(t,ms) for t,ms in groups if t in tests]
+        if selected:
+            st.subheader(heading)
+        for t,ms in selected:
+            card=marker_card(q,t,ms,games)
+            components.html(css+card+"""
+            <script>
+            const chart=document.querySelector('svg');
+            const base=chart.viewBox.baseVal.width;
+            function fitChart(){
+                const scale=chart.clientWidth/base; if(!scale) return;
+                chart.style.height=chart.viewBox.baseVal.height+'px';
+                chart.setAttribute('preserveAspectRatio','none');
+                for(const el of chart.querySelectorAll('text,circle')){
+                    const original=el.dataset.original ?? el.getAttribute('transform') ?? '';
+                    el.dataset.original=original;
+                    const x=Number(el.getAttribute('x') || el.getAttribute('cx') || 0);
+                    const adjust='translate('+x+' 0) scale('+(1/scale)+' 1) translate('+(-x)+' 0)';
+                    if(original){
+                        const rotate=original.indexOf('rotate');
+                        el.setAttribute('transform',original.slice(0,rotate)+' '+adjust+' '+original.slice(rotate));
+                    }else el.setAttribute('transform',adjust);
+                }
+            }
+            new ResizeObserver(fitChart).observe(chart);
+            fitChart();
+            </script>""",height=490 if labels else 355,scrolling=True)
+    if slump:
+        st.markdown('#### Slump history')
+        for line in slump:
+            st.markdown(line,unsafe_allow_html=True)
 
 @st.cache_data(show_spinner=False)
 def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fixture_date='',period=None,labels=()):
@@ -846,6 +881,7 @@ else:
         show(side_difference(q, right, left))
     else:
         show(q[['Date']+cols])
+
 
 
 
