@@ -185,17 +185,36 @@ from msk import MARKERS, RULES, marker_name, response_status
 def mens_results(season):
     return download(season)
 
-def match_labels(dates):
+def match_labels(dates,start,end):
     from report_assets import ROOT
     saved=pd.read_csv(ROOT/'fixtures.csv',parse_dates=['date'])
     games=dict(zip(saved.date,saved.opponent))
-    targets=dates-pd.Timedelta(days=2)
+    offset=pd.Timedelta(days=2)
+    start,end=pd.Timestamp(start),pd.Timestamp(end)
+    targets=[start-offset,end]
+    # Completed fixtures missing from the original offline schedule.
+    for date,name in [
+        ('2026-08-08','Shrewsbury Town'),('2026-10-17','Crawley Town'),
+        ('2026-10-20','Bristol Rovers'),('2026-10-26','Walsall'),
+        ('2026-10-31','Exeter City'),('2026-11-07','Carlisle United'),
+        ('2026-11-14','Northampton Town'),('2026-11-21','Accrington Stanley'),
+        ('2026-11-24','Sunderland U21'),('2026-11-28','Gillingham'),
+        ('2026-12-12','Colchester United')]:
+        games.setdefault(pd.Timestamp(date),name)
     for season in sorted({t.year-int(t.month<7) for t in targets}):
         try:
             games.update(mens_results(season))
         except (OSError,ValueError,TypeError,KeyError,AttributeError):
             pass
-    return [games.get(t,'') for t in targets]
+    tests=set(dates)
+    axis={t:'' for t in tests}
+    for dt,name in games.items():
+        if start<=dt<=end or dt+offset in tests:
+            axis[dt+offset]=name
+    return dict(sorted(axis.items()))
+
+def fixture_rows(q,axis):
+    return q.set_index('Date').reindex(list(axis)).rename_axis('Date').reset_index()
 
 def marker_card(q,title,cols,games,wide):
     import re
@@ -204,13 +223,17 @@ def marker_card(q,title,cols,games,wide):
         return ('Left' if match[1][0].lower()=='l' else 'Right') if match else 'Result'
     def fmt(v):
         return '—' if pd.isna(v) else f'{v:.1f}'
+    actual=q
+    if games:
+        q=fixture_rows(q,games)
+        games=list(games.values())
     dates=list(q.Date)
     width=max(960 if wide else 460,90+len(q)*(45 if games else 12))
-    bottom=315 if games else 230
+    bottom=355 if games else 230
     low=q[cols].min().min()
     high=q[cols].max().max()
     if pd.isna(low):
-        return f'<section><b>{title}</b><p>No recorded results</p></section>'
+        low=high=0.0
     pad=max(.5,(high-low)*.12)
     low-=pad
     high+=pad
@@ -224,8 +247,8 @@ def marker_card(q,title,cols,games,wide):
         svg.append(f'<path d="M48 {y(v)} H{width-18}" stroke="#354354"/><text x="4" y="{y(v)+4}">{fmt(v)}</text>')
     for i,t in enumerate(dates):
         if games:
-            label=escape(str(games[i])[:17]) or t.strftime('%d %b')
-            svg.append(f'<text transform="translate({x(i)+4} 207) rotate(-65)" text-anchor="end" fill="#f4f5f7">{label}</text>')
+            label=escape(str(games[i])) or t.strftime('%d %b')
+            svg.append(f'<text transform="translate({x(i)+4} 207) rotate(-78)" text-anchor="end" fill="#f4f5f7">{label}</text>')
         elif i in (0,len(q)-1):
             svg.append(f'<text x="{x(i)}" y="218" text-anchor="middle">{t:%d %b}</text>')
     severity=0
@@ -233,8 +256,8 @@ def marker_card(q,title,cols,games,wide):
     for m in sorted(cols,key=side):
         limb=side(m)
         colour='#ff913d' if limb=='Right' else '#f4f5f7'
-        avg=q[m].iloc[:-1].mean()
-        now=q[m].iloc[-1]
+        avg=actual[m].iloc[:-1].mean()
+        now=actual[m].iloc[-1]
         level={'Amber':1,'Red':2}.get(response_status(m,now,avg,None),0)
         severity=max(level,severity)
         change='' if pd.isna(now-avg) else f' · {now-avg:+.2f}'+(' cm' if title=='KTW' else '°')
@@ -245,7 +268,7 @@ def marker_card(q,title,cols,games,wide):
         prev=None
         for i,v in enumerate(q[m]):
             if pd.isna(v):
-                prev=None
+                if not games or dates[i] in set(actual.Date): prev=None
                 continue
             pos=f'{x(i)} {y(v)}'
             if prev:
@@ -272,7 +295,7 @@ def individual_markers():
         return
     start=b.date_input('Start date',q.Date.min().date(),format='DD/MM/YYYY')
     end=c.date_input('End date',q.Date.max().date(),format='DD/MM/YYYY')
-    labels=st.toggle('Label points by opposition (MD+2)')
+    labels=st.toggle('Show every game on the axis',value=True)
     if start>end:
         st.warning('Start date must be on or before end date.')
         return
@@ -280,9 +303,9 @@ def individual_markers():
     if q.empty:
         st.info('No tests in this date range.')
         return
-    games=match_labels(q.Date) if labels else []
+    games=match_labels(q.Date,start,end) if labels else []
     if labels:
-        st.caption('Each point is one testing date. Dates indicate no confirmed match exactly two days earlier. Hover for details.')
+        st.caption('Every fixture in range is shown. Dots show MD+2 tests, including those from games just before the range. A date alone indicates an unmatched test. Scroll across for more games.')
     st.caption('Dashed lines and flags use earlier testing dates within the selected range. White = left · Orange = right.')
     initials=escape(''.join(w[0] for w in name.split())[:2].upper())
     header=f'<header><i>{initials}</i><strong>SALFORD CITY FC / PERFORMANCE DEPARTMENT</strong><h2>{escape(name.upper())}</h2>Latest test · {q.Date.iloc[-1]:%d %b %Y} &nbsp; | &nbsp; {len(q)} testing dates</header>'
@@ -292,7 +315,7 @@ def individual_markers():
     slump=[]
     raw=d[(d.Name==name)&d.Date.between(pd.Timestamp(start),pd.Timestamp(end))]
     period=f'{start:%d %b %Y} - {end:%d %b %Y}'
-    report=full_squad_pdf(q,raw,cols,q.Date.iloc[-1],None,period=period,labels=tuple(games))
+    report=full_squad_pdf(q,raw,cols,q.Date.iloc[-1],None,period=period,labels=tuple(games.items()))
     export.download_button('Download PDF',report,f'SCFC_Player_Overview_{"_".join(name.split())}_{start}_{end}.pdf',
                            'application/pdf',icon=':material/download:',type='primary',use_container_width=True)
     for side in ['Left','Right']:
@@ -314,7 +337,7 @@ def individual_markers():
     footer{display:flex;padding:12px;font:bold 15px Arial}footer div{flex:1}small{display:block;margin-top:5px}
     p{margin:10px} @media(max-width:760px){main{display:block}section{margin-bottom:12px}}
     </style>"""
-    components.html(css+header+'<main>'+cards+'</main>'+''.join(slump),height=1550 if labels else 1320,scrolling=True)
+    components.html(css+header+'<main>'+cards+'</main>'+''.join(slump),height=1720 if labels else 1320,scrolling=True)
 
 @st.cache_data(show_spinner=False)
 def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fixture_date='',period=None,labels=()):
@@ -520,12 +543,15 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
         c.setStrokeColor(colors.HexColor(accent))
         c.setLineWidth(2.3 if severity else .6)
         c.rect(x,y,w,h,stroke=1,fill=0)
+        observed=set(q.Date)
+        if labels:
+            q=fixture_rows(q,dict(labels))
         allv=q[ms].stack()
-        if allv.empty:
+        if allv.empty and not labels:
             txt(x+10,y+h/2,'No recorded results',9,grey)
             c.restoreState()
             return
-        lo=float(allv.min()); hi=float(allv.max())
+        lo,hi=(0.,0.) if allv.empty else (float(allv.min()),float(allv.max()))
         pad=max((hi-lo)*.12,.5)
         lo-=pad
         hi+=pad
@@ -547,7 +573,7 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
             return l+pw*(dates[i]-dates[0]).days/span if len(dates)>1 else l+pw/2
         if labels:
             for i,dt in enumerate(dates):
-                label=labels[i] or dt.strftime('%d %b')
+                label=labels[i][1] or dt.strftime('%d %b')
                 c.saveState()
                 c.translate(point_x(i)+2,b-5)
                 c.rotate(76)
@@ -587,7 +613,7 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
             prev=None
             for i,(dt,v) in enumerate(zip(dates,q[m])):
                 if pd.isna(v):
-                    prev=None
+                    if dt in observed: prev=None
                     continue
                 xx=point_x(i)
                 yy=ordinate(v)
@@ -596,6 +622,8 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
                 prev=(xx,yy)
         c.restoreState()
     rows=max(1,math.ceil(len(gs)/2))
+    grow=max(0,len(labels)*9-217)
+    W+=2*grow
     H=max(A4[1],160+rows*127)
     c.setPageSize((W,H))
     step=min(226,(H-160)/rows)
@@ -604,13 +632,13 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
         tag=status(n) or ('No flagged drops' if any(pd.notna(scores[n,m][1]) for m in metrics) else 'No comparable results')
         if period:
             header(n.upper(),f'PLAYER OVERVIEW   |   {period}   |   {len(q)} testing dates   |   {tag}',n)
-            txt(28,H-89,f'Latest test {date}   |   Dashed lines show prior averages'+('   |   Opposition at MD+2' if labels else ''),8,grey)
+            txt(28,H-89,f'Latest test {date}   |   Dashed lines show prior averages'+('   |   All fixtures / dots at MD+2 or dated tests' if labels else ''),8,grey)
         else:
             header(n.upper(),f'{date}   |   {tag}   |   {len(q)} testing dates   |   Dashed lines show each limb’s average before the review date',n)
         for j,ms in enumerate(gs):
-            x=28+(j%2)*273
+            x=28+(j%2)*(273+grow)
             y=H-90-(j//2+1)*step
-            w=539 if j==len(gs)-1 and j%2==0 else 266
+            w=539+2*grow if j==len(gs)-1 and j%2==0 else 266+grow
             plot(q,ms,x,y,w,step-9)
         for i,side in enumerate(['Left','Right']):
             col='Slump - '+side
@@ -770,5 +798,6 @@ else:
         show(side_difference(q, right, left))
     else:
         show(q[['Date']+cols])
+
 
 
