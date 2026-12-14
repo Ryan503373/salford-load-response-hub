@@ -192,7 +192,12 @@ for _,r in current.iterrows():
         v=r[m]; h=hist[m].dropna(); avg=h.mean(); sd=h.std(); z=(v-avg)/sd if len(h)>=3 and sd>0 else float('nan')
         if pd.notna(v): rows.append({'Player':r.Name,'Test':m,'Current':v,'Average':avg,'Change':v-avg,'Z':z,'Baseline dates':len(h)})
 review=pd.DataFrame(rows,columns=['Player','Test','Current','Average','Change','Z','Baseline dates'])
-review['Status']=review.Z.map(lambda z: 'Insufficient baseline' if pd.isna(z) else ('Review' if abs(z)>=1.5 else 'Within threshold'))
+from msk import MARKERS, RULES, marker_name, response_status
+review['Status']=[response_status(r.Test,r.Current,r.Average,r.Z) for r in review.itertuples()]
+flag_colours={'Red':'#b72640','Amber':'#935800','Review':'#75401e'}
+flagged_results=review[review.Status.isin(flag_colours)].copy()
+if not flagged_results.empty:
+    flagged_results=flagged_results.sort_values('Status',key=lambda col: col.map({'Red':0,'Amber':1,'Review':2}),kind='stable')
 fixtures=d.loc[d.Date==day,'Game'].dropna().astype(str).unique() if 'Game' in d else []
 st.header(page)
 st.markdown("**"+pd.Timestamp(day).strftime('%d %B %Y')+"**"+(" · "+ " / ".join(fixtures) if len(fixtures) else ""))
@@ -229,19 +234,12 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
     titles={}
     for m in metrics:
         match=re.search(r'[\s_–-]+(left|right|l|r)$',m,re.I)
-        label=m[:match.start()].strip() if match else m
-        sides[m]=match[1][0].upper() if match else ''
-        key=(label.casefold(),bool(match))
-        groups.setdefault(key,[]).append(m)
-        titles[m]=label
-    markers=['KTW','SLR','AKE','MHFAKE','Hip internal rotation']
-    by_label={re.sub('[^a-z0-9]','',key[0]):ms for key,ms in groups.items()}
-    gs=[]
-    for label in markers:
-        ms=by_label.get(label.lower().replace(' ',''),[])
-        if ms:
-            gs.append(sorted(ms,key=lambda m:sides[m]))
-            for m in ms: titles[m]=label
+        label=marker_name(m)
+        if label:
+            sides[m]=match[1][0].upper() if match else ''
+            groups.setdefault(label,[]).append(m)
+            titles[m]=label
+    gs=[sorted(groups[label],key=lambda m:sides[m]) for label in MARKERS if label in groups]
     metrics=[m for ms in gs for m in ms]
     tested=data.loc[(data.Date==day) & data[metrics].notna().any(axis=1),'Name']
     if tested.empty:
@@ -258,13 +256,16 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
         for m in metrics:
             v=now[m].iloc[0] if len(now) else float('nan')
             a=before[m].dropna()
-            sd=a.std()
-            z=(v-a.mean())/sd if len(a)>=3 and sd>0 else float('nan')
-            level=2 if z<=-2 else 1 if z<=-1.5 else 0
-            scores[n,m]=(v,z,level)
+            avg=a.mean()
+            delta=v-avg
+            result=response_status(m,v,avg,None)
+            level={'Red':2,'Amber':1}.get(result,0)
+            scores[n,m]=(v,delta,level)
             if level:
                 side={'L':'left','R':'right','':''}[sides[m]]
-                notes[n].append((z,f"{titles[m]} {side}".strip()+f" fell from an average of {val(a.mean())} to {val(v)} ({-z:.2f} SD below average)."))
+                unit=' cm' if titles[m]=='KTW' else '°'
+                note=f'{result} | {titles[m]} {side}'.strip()+f' fell by {-delta:.2f}{unit} (mean {val(avg)}, current {val(v)}).'
+                notes[n].append((-level,note))
         notes[n].sort()
         levels=[max(scores[n,m][2] for m in ms) for ms in gs]
         ranks[n]=(levels.count(2),levels.count(1))
@@ -312,13 +313,14 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
             value=entries.get('') or ' / '.join(entries.get(s,'—') for s in ('L','R'))
             level=max(scores[n,m][2] for m in ms)
             x=168+j*cw
-            if level:
-                c.setFillColor(colors.HexColor(palette[level]))
+            comparable=any(pd.notna(scores[n,m][1]) for m in ms)
+            if comparable:
+                c.setFillColor(colors.HexColor(palette[level] if level else '#17463c'))
                 c.roundRect(x+4,y+2,cw-8,rh-5,4,fill=1,stroke=0)
             centred(x,y+rh/2-3.5,value,10,'#201600' if level==1 else white,bool(level))
-    for x,level,label in [(30,2,'RED   2.0 SD or more below average'),(248,1,'AMBER   1.5 to under 2.0 SD below average')]:
-        box(x,58,10,10,palette[level]);txt(x+15,60,label,8,white,True)
-    txt(30,42,'—  No result on review date      *  Baseline unavailable. Each test needs three earlier dates and non-zero variation. Only drops are highlighted.',8,grey)
+    for x,col,label in [(30,'#32836c','GREEN   Within limits'),(175,palette[1],'AMBER   KTW >1 to 2 cm   /   Angles 5–10°'),(460,palette[2],'RED   KTW >2 cm   /   Angles >10°')]:
+        box(x,58,10,10,col);txt(x+15,60,label,8,white,True)
+    txt(30,42,'Drops vs each limb’s earlier season average.    —  No result on review date      *  No earlier result for this limb.    Colour reflects the largest drop with a baseline.',8,grey)
     c.showPage()
     W,H=A4
     comments=[(n,simpleSplit(' '.join(t for _,t in notes[n]),'Helvetica',9,W-82)) for n in flagged]
@@ -337,7 +339,7 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
         for i,line in enumerate(lines): txt(41,y-30-12*i,line,9)
         y-=height+7
     unavailable=sum(all(pd.isna(scores[n,m][1]) for m in metrics) for n in names)
-    txt(30,55,f'{unavailable} players had no comparable results on this date. Missing tests cannot trigger a flag.',8,grey)
+    txt(30,55,f'Players without comparable results: {unavailable}. Missing tests cannot trigger a flag.',8,grey)
     txt(30,41,'Flags describe changes in test results. They do not predict injury.',8,grey)
     c.showPage()
     def plot(q,ms,x,y,w,h):
@@ -394,7 +396,7 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
             cx=x+10+j*w/len(ms)
             fit(cx,y+23,f'{label}   {val(v)}',w/len(ms)-17,9,col,True)
             detail='Avg  '+val(avg)
-            if pd.notna(z): detail+=f'    {z:+.2f} SD'
+            if pd.notna(z): detail+=f'    {z:+.2f}'+(' cm' if titles[m]=='KTW' else '°')
             fit(cx,y+9,detail,w/len(ms)-17,8,accent if level else grey,bool(level))
         for m in ms:
             left=sides[m]=='L'
@@ -439,24 +441,24 @@ def summary(frame):
     a,b,c,e=st.columns(4)
     a.metric('Players tested',frame.Player.nunique())
     b.metric('Test results',len(frame))
-    c.metric('Flagged results',int((frame.Z.abs()>=1.5).sum()))
-    e.metric('Baseline unavailable',int(frame.Z.isna().sum()))
+    c.metric('Flagged results',int((frame.Status.isin(flag_colours)).sum()))
+    e.metric('Baseline unavailable',int(frame.Status.isin(['No history','Insufficient baseline']).sum()))
 def zchart(frame):
-    q=frame.dropna(subset=['Z']).copy()
+    q=frame.dropna(subset=['Change']).copy()
     if q.empty:
-        st.info('No results with sufficient historical baseline.')
+        st.info('No earlier results for comparison.')
         return
-    q['Flag']=q.Z.abs()>=1.5
-    bars=alt.Chart(q).mark_bar(cornerRadiusEnd=3).encode(y=alt.Y('Test:N',sort=None,title=None),x=alt.X('Z:Q',title='Z-score relative to historical baseline'),color=alt.Color('Flag:N',scale=alt.Scale(domain=[False,True],range=['#929da8','#ff913d']),legend=None),tooltip=['Test','Current','Average',alt.Tooltip('Z:Q',format='.2f')])
-    rules=alt.Chart(pd.DataFrame({'threshold':[-1.5,0,1.5]})).mark_rule(color='#b6bec7',strokeDash=[4,4]).encode(x='threshold:Q')
-    st.altair_chart((bars+rules).properties(height=max(260,len(q)*30)),use_container_width=True)
+    q['Unit']=q.Test.map(lambda t: 'cm' if marker_name(t)=='KTW' else '°' if marker_name(t) else 'Other tests (original units)')
+    for unit,group in q.groupby('Unit'):
+        bars=alt.Chart(group).mark_bar().encode(y=alt.Y('Test:N',title=None),x=alt.X('Change:Q',title=f'Change from average ({unit})'),color=alt.Color('Status:N',scale=alt.Scale(domain=['Red','Amber','Green','Review','Within range','Insufficient baseline'],range=['#dc3545','#ffc15b','#32836c','#ff913d','#929da8','#c6def5']),legend=None),tooltip=['Test','Current','Average','Change','Status'])
+        st.altair_chart(bars.properties(height=max(100,len(group)*32)),use_container_width=True)
 def pdf(frame):
     out=io.BytesIO(); doc=SimpleDocTemplate(out,pagesize=landscape(A4)); sty=ParagraphStyle('body',fontSize=8,leading=10,textColor=colors.white); head=ParagraphStyle('head',fontSize=20,leading=25,textColor=colors.HexColor('#ff913d'))
     data=[list(frame.columns)]+frame.round(2).fillna('—').astype(str).values.tolist(); t=Table([[Paragraph(escape(str(v)),sty) for v in row] for row in data],repeatRows=1); t.setStyle(TableStyle([('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),7),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#26313b')),('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.HexColor('#151c25'),colors.HexColor('#222a32')]),('LINEBELOW',(0,0),(-1,0),1,colors.HexColor('#ff913d'))]))
-    if 'Z' in frame:
-        for i,z in enumerate(frame.Z,1):
-            if pd.notna(z) and abs(z)>=1.5:
-                t.setStyle(TableStyle([('BACKGROUND',(0,i),(-1,i),colors.HexColor('#75401e'))]))
+    if 'Status' in frame:
+        for i,status in enumerate(frame.Status,1):
+            if status in flag_colours:
+                t.setStyle(TableStyle([('BACKGROUND',(0,i),(-1,i),colors.HexColor(flag_colours[status]))]))
     def bg(c,doc):
         w,h=doc.pagesize;c.setFillColor(colors.HexColor('#0d1117'));c.rect(0,0,w,h,fill=1,stroke=0);c.setFillColor(colors.white);c.setFont('Helvetica',8);c.drawString(36,20,'CONFIDENTIAL | SALFORD CITY FC PERFORMANCE DEPARTMENT');c.drawRightString(w-36,20,str(doc.page))
     doc.build([Paragraph('SALFORD CITY FC | '+escape(page.upper()),head),Paragraph(escape(pd.Timestamp(day).strftime('%d %B %Y')+' | '+(' / '.join(fixtures) if len(fixtures) else 'Load response')),sty),Spacer(1,12),t],onFirstPage=bg,onLaterPages=bg);return out.getvalue()
@@ -469,15 +471,15 @@ def show(frame):
     numeric=display.select_dtypes(include='number').columns
     formats={c:('%.0f' if c=='Baseline dates' else '%.2f' if c=='Z' else '%.1f') for c in numeric}
     styled=display.style.format(formats,na_rep='—')
-    if 'Z' in display:
-        styled=styled.apply(lambda row:['background-color:#75401e;color:white' if pd.notna(row.Z) and abs(row.Z)>=1.5 else '' for _ in row],axis=1)
+    if 'Status' in display:
+        styled=styled.apply(lambda row:[f'background-color:{flag_colours[row.Status]};color:white' if row.Status in flag_colours else '' for _ in row],axis=1)
     st.dataframe(styled,hide_index=True,use_container_width=True,height=min(620,38+35*len(display)))
     st.download_button('Download table only (PDF)',pdf(display),'load_response_'+page.lower().replace(' ','_')+'.pdf','application/pdf')
 if page in ['Overview','Longitudinal Trends','Squad Monitoring','Player Analysis','Post-Match Response']:
     with st.expander('MSK Response Report',expanded=True):
-        st.caption('Only players with a KTW, SLR, AKE, MHFAKE or hip internal rotation result on the review date are included. Drops only: amber from 1.5 SD and red from 2 SD below the player’s average.')
+        st.caption(RULES)
         import hashlib
-        report_key=("msk-v4",hashlib.sha256(f.getvalue()).hexdigest(),str(day))
+        report_key=("msk-v5",hashlib.sha256(f.getvalue()).hexdigest(),str(day))
         if st.button('Generate MSK response PDF',key='generate_full_squad'):
             try:
                 with st.spinner('Building squad report...'):
@@ -492,32 +494,31 @@ if page=='Overview':
     summary(review)
     st.markdown('#### MSK markers by player')
     grid = review_grid(review, current.Name, metrics)
-    colours = {'High': '#ff913d', 'Low': '#ff913d', 'Short history': '#c6def5',
-               'No variation': '#c6def5', 'Missing': '#e4e7eb', 'Within range': '#ffffff'}
+    colours={'Red':'#ff7987','Amber':'#ffc15b','Green':'#8edab5','Review':'#ff913d','Missing':'#e4e7eb','No history':'#c6def5','Insufficient baseline':'#c6def5','Within range':'#ffffff'}
     def colour_status(column):
         return column.map(lambda value: f'background-color:{colours[value]};color:#182332')
-    st.caption('Players recorded on this date, sorted by number of flags. High and Low refer to each player’s own baseline. Blue means a Z-score cannot be calculated.')
+    st.caption(RULES)
     st.dataframe(grid.style.apply(colour_status), use_container_width=True)
     st.markdown('#### Results requiring review')
-    show(review[review.Z.abs()>=1.5].sort_values('Z',key=lambda x:x.abs(),ascending=False))
-    st.caption('Orange highlights unusual responses (absolute Z-score ≥ 1.5), not injury risk. Baselines require at least three earlier testing dates and non-zero variability.')
+    show(flagged_results)
+    st.caption('Other tests retain the absolute Z-score threshold of 1.5. Blue indicates insufficient history.')
     st.markdown('#### Explore the hub')
     st.markdown('**Post-Match Response** · Review all results for the selected date.  \\n**Player Analysis** · Individual response and historical comparison.  \\n**Longitudinal Trends** · Track changes over time.  \\n**Left v Right** · Compare bilateral measures.  \\n**Squad Monitoring** · Identify unusual responses across the squad.')
 elif page in ['Post-Match Response','Squad Monitoring']:
-    st.caption('Historical baseline uses earlier testing dates only. |Z| ≥ 1.5 is an unusual response, not an injury prediction.')
+    st.caption(RULES)
     summary(review)
-    frame=review if page=='Post-Match Response' else review[review.Z.abs()>=1.5]
+    frame=review if page=='Post-Match Response' else flagged_results
     show(frame); st.subheader('Slump findings');st.dataframe(d.loc[d.Date==day,['Name','Game','Slump - Right','Slump - Left']],hide_index=True)
 elif page=='Player Analysis':
     st.subheader(player)
     individual=review[review.Player==player].drop(columns='Player')
     a,b,c=st.columns(3)
     a.metric('Tests completed',len(individual))
-    b.metric('Flagged results',int((individual.Z.abs()>=1.5).sum()))
+    b.metric('Flagged results',int((individual.Status.isin(flag_colours)).sum()))
     c.metric('Historical testing dates',prior.loc[prior.Name==player,'Date'].nunique())
     st.markdown('#### Individual response profile')
     zchart(individual)
-    st.caption('Dashed lines show ±1.5 and zero. Positive and negative changes are not inherently good or bad.')
+    st.caption(RULES)
     st.markdown('#### Test results')
     show(individual)
     st.markdown('#### Slump test history')
