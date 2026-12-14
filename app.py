@@ -315,25 +315,24 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
     opposition=image('club_badges',badge if badge is not None else badge_key(opponent_name))
     W,H=landscape(A4)
     c.setPageSize((W,H))
-    box(0,0,W,H,'#0d141e')
-    box(0,H-7,W,7,orange)
-    centre(W/2,H-50,'SALFORD CITY FC    /    PERFORMANCE DEPARTMENT',10,orange)
-    centre(W/2,H-106,'Post-Match Load Response',33)
-    centre(W/2,H-137,pd.Timestamp(day).strftime('%d %B %Y'),15,grey)
-    box(32,H-466,W-64,284,'#172331')
-    centre(W/2,H-218,'LAST FIXTURE'+('   /   '+fixture_date.upper() if fixture_date else ''),9,orange)
-    for cx,club,crest in [(W*.29,'Salford City',logo),(W*.71,opponent_name or 'Opponent unavailable',opposition)]:
-        cy=H-319
+    box(0,0,W,H,'#0d1116')
+    box(0,H-4,W,4,orange)
+    centre(W/2,H-82,'PERFORMANCE DEPARTMENT / MATCH DAY REPORT',14,orange)
+    centre(W/2,H-145,'POST-MATCH LOAD RESPONSE',45,white,W-104)
+    box(50,H-370,W-100,192,'#181d24')
+    for cx,club,crest in [(W*.245,'SALFORD CITY FC',logo),(W*.755,(opponent_name or 'Opponent unavailable').upper(),opposition)]:
         if crest:
-            c.setFillColor(colors.HexColor('#f5f7fa'))
-            c.circle(cx,cy,75,fill=1,stroke=0)
-            c.drawImage(ImageReader(io.BytesIO(crest)),cx-64,cy-64,128,128,preserveAspectRatio=True,mask='auto')
+            c.drawImage(ImageReader(io.BytesIO(crest)),cx-58,H-308,116,116,preserveAspectRatio=True,mask='auto')
         else:
-            centre(cx,cy-7,''.join(w[0] for w in club.split()[:3]).upper() if opponent_name else '—',24,grey)
-        centre(cx,H-433,club,20,white,284)
-    centre(W/2,H-325,'VS',15,orange)
-    box(34,44,W-68,1,'#364454')
-    txt(34,25,'CONFIDENTIAL    /    MSK MONITORING',8,grey,True)
+            centre(cx,H-259,''.join(w[0] for w in club.split()[:3]) if opponent_name else '—',25,grey)
+        centre(cx,H-353,club,17,white,280)
+    centre(W/2,H-263,'VS',30,orange)
+    match_day=pd.to_datetime(fixture_date,format='%d %b %Y',errors='coerce')
+    if pd.notna(match_day):
+        c.setFillColor(colors.HexColor(grey))
+        c.setFont('Helvetica',19)
+        c.drawCentredString(W/2,H-411,match_day.strftime('%d %B %Y'))
+    centre(W/2,H-439,'MSK REVIEW  /  '+pd.Timestamp(day).strftime('%d %B %Y').upper(),12,orange)
     c.showPage()
     W=max(landscape(A4)[0],200+len(gs)*91)
     H=max(landscape(A4)[1],246+len(names)*24)
@@ -554,7 +553,7 @@ if page in ['Overview','Longitudinal Trends','Squad Monitoring','Player Analysis
             if not badge: st.caption('Badge unavailable. Use the override to select one.')
         else:
             st.info('No confirmed match found. You can select an opponent using the override.')
-        report_key=('msk-v8',digest,str(day),fixture,badge,fixture_date)
+        report_key=('msk-v9',digest,str(day),fixture,badge,fixture_date)
         if st.button('Generate MSK response PDF',key='generate_full_squad'):
             try:
                 with st.spinner('Building squad report...'):
