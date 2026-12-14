@@ -221,6 +221,20 @@ def load(data):
         if c not in d: d[c]=''
     return d,metrics
 
+def prepare_upload(data,filename):
+    if not data or len(data)>20*1024*1024:
+        raise ValueError
+    if filename.lower().endswith('.xlsx'):
+        frame=pd.read_excel(io.BytesIO(data),sheet_name='Raw Data',header=1)
+        data=frame.to_csv(index=False,date_format='%Y-%m-%d').encode('utf-8-sig')
+    elif not filename.lower().endswith('.csv'):
+        raise ValueError
+    frame,tests=load(data)
+    keep=['Name','Date','Game','Slump - Right','Slump - Left']+tests
+    clean=frame[keep].to_csv(index=False,date_format='%Y-%m-%d').encode('utf-8-sig')
+    preview,tests=load(clean)
+    return clean,preview,tests
+
 if page=='Admin':
     st.header('Admin')
     st.caption('Manage the shared file for Player Overview and Post-Match Response.')
@@ -238,13 +252,12 @@ if page=='Admin':
             st.caption(pd.Timestamp(current['published_at']).tz_convert('Europe/London').strftime('Published %d %b %Y at %H:%M %Z'))
         else:
             st.info('No file published yet.')
-    upload=st.file_uploader('Upload Markers CSV',type=['csv'],key='upload_'+str(st.session_state.get('upload_id',0)))
-    st.caption('Use a UTF-8 CSV with the complete testing history. Include Name, Date and MSK marker columns.')
+    upload=st.file_uploader('Upload Markers file',type=['csv','xlsx'],key='upload_'+str(st.session_state.get('upload_id',0)))
+    st.caption('Choose your Load Response workbook (.xlsx) or a Markers CSV. Include the full history. Only marker data from Raw Data is saved.')
     if upload:
         data=upload.getvalue()
         try:
-            if not upload.name.lower().endswith('.csv'): raise ValueError
-            preview,tests=load(data)
+            data,preview,tests=prepare_upload(data,upload.name)
         except Exception:
             st.error('Could not validate this file. Check the headings, names, dates, numeric marker results and 20 MB size limit. The saved file is unchanged.')
             st.stop()
@@ -255,7 +268,7 @@ if page=='Admin':
         st.dataframe(preview[['Name','Date']+tests].sort_values('Date',ascending=False).head(5),hide_index=True)
         if current: st.warning('Publishing replaces the entire shared file, including earlier test dates.')
         st.warning('Anyone who opens this public hub can view player names, MSK results and slump findings and download PDFs. Only publish data approved for public release.')
-        if st.button('Replace public reports' if current else 'Publish public reports',type='primary',key='publish_'+hashlib.sha256(data).hexdigest()):
+        if st.button('Update reports for everyone',type='primary',key='publish_'+hashlib.sha256(data).hexdigest()):
             revision=str(uuid.uuid4())
             try:
                 storage({'singleton':1,'public_reports':True,'revision':revision,'filename':upload.name,
@@ -273,7 +286,7 @@ if page=='Admin':
 try:
     current=storage(metadata=True)
     if not current:
-        st.info('No Markers CSV has been published yet.')
+        st.info('No Markers file has been published yet.')
         st.stop()
     if st.session_state.get('revision')!=current['revision']:
         snapshot=storage()
@@ -286,6 +299,17 @@ try:
 except Exception:
     st.error('Unable to load the shared file. Ask the admin to check shared storage.')
     st.stop()
+@st.fragment(run_every='30s')
+def watch_published_file(rendered_revision):
+    try:
+        latest=storage(metadata=True)
+    except Exception:
+        st.caption('Unable to check for updates. Retrying in 30 seconds.')
+        return
+    if not latest or latest['revision']!=rendered_revision:
+        st.rerun()
+
+watch_published_file(st.session_state.revision)
 st.sidebar.button('Refresh reports',icon=':material/refresh:',use_container_width=True)
 daily=d.groupby(['Name','Date'],as_index=False)[metrics].mean()
 
@@ -972,5 +996,6 @@ if page=='Post-Match Response':
     summary(review)
     frame=review
     show(frame); st.subheader('Slump findings');st.dataframe(d.loc[d.Date==day,['Name','Game','Slump - Right','Slump - Left']],hide_index=True)
+
 
 
