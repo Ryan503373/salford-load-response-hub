@@ -8,14 +8,11 @@ from reportlab.lib.pagesizes import landscape,A4
 from reportlab.lib.styles import ParagraphStyle
 from xml.sax.saxutils import escape
 st.set_page_config(page_title='Salford City FC | Load Response',layout='wide')
-from urllib.request import urlopen
-@st.cache_data(show_spinner=False)
+from report_assets import image, portrait, last_fixture, badge_key, files
+
 def club_badge():
-    try:
-        with urlopen('https://raw.githubusercontent.com/Ryan503373/salford-performance-hub/main/assets/salford_logo_transparent.png',timeout=4) as response:
-            return response.read(1000000)
-    except Exception:
-        return None
+    return image('club_badges','salfordcity')
+
 st.markdown("""<style>
     .stApp {background:#0d1117;color:#f4f5f7;}
     [data-testid="stSidebar"] {background:#151c25;border-right:1px solid #293343;}
@@ -202,7 +199,7 @@ fixtures=d.loc[d.Date==day,'Game'].dropna().astype(str).unique() if 'Game' in d 
 st.header(page)
 st.markdown("**"+pd.Timestamp(day).strftime('%d %B %Y')+"**"+(" · "+ " / ".join(fixtures) if len(fixtures) else ""))
 @st.cache_data(show_spinner=False)
-def full_squad_pdf(daily, raw, metrics, day, logo):
+def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None):
     from reportlab.pdfgen import canvas
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.utils import ImageReader
@@ -215,9 +212,11 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
     raw=raw[raw.Date<=day]
     def txt(x,y,v,size=9,color=white,bold=False):
         c.setFillColor(colors.HexColor(color));c.setFont('Helvetica-Bold' if bold else 'Helvetica',size);c.drawString(x,y,str(v))
-    def header(title,sub):
+    def header(title,sub,player_name=None):
         c.setFillColor(colors.HexColor('#0d1117'));c.rect(0,0,W,H,fill=1,stroke=0)
-        if logo:
+        if player_name:
+            avatar(player_name,51,H-46,23)
+        elif logo:
             try: c.drawImage(ImageReader(io.BytesIO(logo)),28,H-67,40,40,mask='auto',preserveAspectRatio=True)
             except Exception: pass
         txt(80,H-30,'SALFORD CITY FC / PERFORMANCE DEPARTMENT',10,orange,True)
@@ -279,6 +278,63 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
         txt(x,y,s,size*min(1,width/max(1,length)),col,bold)
     def status(n):
         return 'RED' if ranks[n][0] else 'AMBER' if notes[n] else ''
+    def centre(cx,y,label,size,col=white,max_width=500):
+        size=min(size,size*max_width/max(1,c.stringWidth(label,'Helvetica-Bold',size)))
+        txt(cx-c.stringWidth(label,'Helvetica-Bold',size)/2,y,label,size,col,True)
+
+    def avatar(name,cx,cy,r):
+        face=portrait(name)
+        c.saveState()
+        c.setFillColor(colors.HexColor('#2b3b4e'))
+        c.circle(cx,cy,r,fill=1,stroke=0)
+        if face:
+            reader=ImageReader(io.BytesIO(face))
+            iw,ih=reader.getSize()
+            scale=2*r/min(iw,ih)
+            path=c.beginPath()
+            path.circle(cx,cy,r)
+            c.clipPath(path,stroke=0)
+            c.drawImage(reader,cx-iw*scale/2,cy+r-ih*scale,iw*scale,ih*scale,mask='auto')
+        else:
+            centre(cx,cy-r*.3,''.join(w[0] for w in name.split()[:2]),r*.79,orange)
+        c.restoreState()
+
+    opponent_name=fixture if fixture is not None else last_fixture(raw,day)
+    opposition=image('club_badges',badge if badge is not None else badge_key(opponent_name))
+    box(0,0,W,H,'#0d141e')
+    box(0,H-7,W,7,orange)
+    centre(W/2,H-50,'SALFORD CITY FC    /    PERFORMANCE DEPARTMENT',10,orange)
+    centre(W/2,H-106,'Post-Match Load Response',33)
+    centre(W/2,H-137,pd.Timestamp(day).strftime('%d %B %Y'),15,grey)
+    box(32,H-364,W-64,198,'#172331')
+    centre(W/2,H-191,'LAST FIXTURE',9,orange)
+    for cx,club,crest in [(W*.29,'Salford City',logo),(W*.71,opponent_name or 'Opponent unavailable',opposition)]:
+        cy=H-260
+        if crest:
+            c.setFillColor(colors.HexColor('#f5f7fa'))
+            c.circle(cx,cy,54,fill=1,stroke=0)
+            c.drawImage(ImageReader(io.BytesIO(crest)),cx-46,cy-46,92,92,preserveAspectRatio=True,mask='auto')
+        else:
+            centre(cx,cy-7,''.join(w[0] for w in club.split()[:3]).upper() if opponent_name else '—',24,grey)
+        centre(cx,H-342,club,16,white,205)
+    centre(W/2,H-266,'VS',15,orange)
+    txt(34,H-401,'PLAYERS TESTED',11,orange,True)
+    centre(W-65,H-401,str(len(names)),13)
+    box(34,H-414,W-68,1,'#364454')
+    cols=min(6,len(names))
+    count=math.ceil(len(names)/cols)
+    pitch=min(129,353/count)
+    radius=min(33,pitch*.31)
+    for i,name in enumerate(names):
+        row,j=divmod(i,cols)
+        width=(W-72)/6
+        cx=W/2+(j-(min(cols,len(names)-row*cols)-1)/2)*width
+        cy=H-429-row*pitch-radius
+        avatar(name,cx,cy,radius)
+        centre(cx,cy-radius-13,name,min(9,pitch*.16),white,width-4)
+    box(34,44,W-68,1,'#364454')
+    txt(34,25,'CONFIDENTIAL    /    MSK MONITORING',8,grey,True)
+    c.showPage()
     W=max(landscape(A4)[0],200+len(gs)*91)
     H=max(landscape(A4)[1],246+len(names)*17)
     c.setPageSize((W,H))
@@ -422,7 +478,7 @@ def full_squad_pdf(daily, raw, metrics, day, logo):
     for n in names:
         q=histories[n]
         tag=status(n) or ('No flagged drops' if any(pd.notna(scores[n,m][1]) for m in metrics) else 'No comparable results')
-        header(n.upper(),f'{date}   |   {tag}   |   {len(q)} testing dates   |   Dashed lines show each limb’s average before the review date')
+        header(n.upper(),f'{date}   |   {tag}   |   {len(q)} testing dates   |   Dashed lines show each limb’s average before the review date',n)
         for j,ms in enumerate(gs):
             x=28+(j%2)*273
             y=H-90-(j//2+1)*step
@@ -479,11 +535,20 @@ if page in ['Overview','Longitudinal Trends','Squad Monitoring','Player Analysis
     with st.expander('MSK Response Report',expanded=True):
         st.caption(RULES)
         import hashlib
-        report_key=("msk-v5",hashlib.sha256(f.getvalue()).hexdigest(),str(day))
+        digest=hashlib.sha256(f.getvalue()).hexdigest()
+        fixture=st.text_input('Last fixture · opposition',value=last_fixture(d,day),key=f'opponent_{digest}_{day}').strip()
+        suggested=badge_key(fixture)
+        choices=['']+sorted(k for group,k in files() if group=='club_badges')
+        badge=st.selectbox('Opposition badge',choices,index=choices.index(suggested),format_func=lambda k:k or 'No badge',key=f'crest_{digest}_{day}_{fixture}')
+        if badge:
+            st.image(image('club_badges',badge),width=55)
+        else:
+            st.caption('Check the opposition name or select a badge manually. Missing portraits use initials.')
+        report_key=('msk-v6',digest,str(day),fixture,badge)
         if st.button('Generate MSK response PDF',key='generate_full_squad'):
             try:
                 with st.spinner('Building squad report...'):
-                    st.session_state['full_squad_pdf']=full_squad_pdf(daily,d,metrics,day,logo)
+                    st.session_state['full_squad_pdf']=full_squad_pdf(daily,d,metrics,day,logo,fixture,badge)
                     st.session_state['full_squad_key']=report_key
             except Exception as exc:
                 st.error('Report generation failed: '+str(exc))
