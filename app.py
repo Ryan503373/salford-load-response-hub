@@ -88,52 +88,13 @@ st.markdown("""<style>
     .card{background:#151c25;border:1px solid #39434c;border-radius:12px;padding:18px;text-align:center;min-height:160px;}
     .muted{color:#adb5bf;font-size:13px;}
     
-    .st-key-home_page_grid [data-testid="stPageLink"] {
-        background:transparent;border:0;border-radius:0;box-shadow:none;
-        padding:0;overflow:hidden;
-    }
-    .st-key-home_page_grid [data-testid="stPageLink"] a {
-        display:grid;grid-template-rows:112px auto;justify-items:center;align-content:center;
-        row-gap:20px;min-height:240px;width:100%;padding:24px 18px;
-        box-sizing:border-box;text-align:center;text-decoration:none;
-        background:transparent !important;border:0;box-shadow:none;
-    }
-    .st-key-home_page_grid [data-testid="stPageLink"] a > :first-child {
-        width:112px !important;height:112px !important;min-height:112px;
-        display:flex;align-items:center;justify-content:center;
-    }
-    .st-key-home_page_grid [data-testid="stIconMaterial"] {
-        font-size:96px !important;line-height:112px !important;
-        width:112px !important;height:112px !important;flex-shrink:0;
-        display:flex;align-items:center;justify-content:center;color:#ff913d;
-    }
-    .st-key-home_page_grid [data-testid="stPageLink"] p {
-        font-size:19px;font-weight:650;line-height:1.4;color:#f4f5f7;
-        white-space:normal;text-align:center;margin:0;
-    }
-    .st-key-home_page_grid [data-testid="stPageLink"]:hover,
-    .st-key-home_page_grid [data-testid="stPageLink"] a:hover {
-        background:transparent !important;border:0;box-shadow:none;
-    }
-    .st-key-home_page_grid [data-testid="stPageLink"] a:hover p,
-    .st-key-home_page_grid [data-testid="stPageLink"] a:focus-visible p {color:#ff913d;}
-    .st-key-home_page_grid [data-testid="stPageLink"] a:hover [data-testid="stIconMaterial"],
-    .st-key-home_page_grid [data-testid="stPageLink"] a:focus-visible [data-testid="stIconMaterial"] {color:#ffffff !important;}
-    .st-key-home_page_grid [data-testid="stPageLink"] a:focus-visible {
-        outline:3px solid #ffb77f;outline-offset:-4px;border-radius:18px;
-    }
-    @media (max-width:640px) {
-        .st-key-home_page_grid [data-testid="stPageLink"] a {min-height:220px;}
-    }
-    
 .st-key-report_navigation button {min-height:46px;width:100%;justify-content:flex-start;background:#1b2633;border:1px solid #2c3b4d;color:#e6edf5;}
 .st-key-report_navigation button[kind="primary"] {background:#433021;border-color:#ff913d;box-shadow:inset 4px 0 #ff913d;color:white;}
 .st-key-report_navigation button [data-testid="stIconMaterial"] {color:#ff913d;font-size:24px;}
-.st-key-home_page_grid button {background:transparent!important;border:0!important;box-shadow:none!important;}
-.st-key-home_page_grid button:hover {color:#ff913d!important;}
-.st-key-home_page_grid [class*="st-key-launch_icon_"] button {min-height:105px;}
-.st-key-home_page_grid [class*="st-key-launch_icon_"] [data-testid="stIconMaterial"] {font-size:85px!important;color:#ff913d!important;line-height:1.2;}
-.st-key-home_page_grid button p {font-size:17px;font-weight:650;}
+.st-key-home_page_grid button {min-height:112px;background:linear-gradient(115deg,#202e40,#151e29)!important;border:1px solid #39495e!important;border-radius:14px!important;gap:18px!important;}
+.st-key-home_page_grid button:hover {border-color:#ff913d!important;background:#263549!important;}
+.st-key-home_page_grid button [data-testid="stIconMaterial"] {color:#ff913d!important;font-size:30px!important;width:34px!important;height:34px!important;line-height:34px!important;flex-shrink:0;margin-right:10px;}
+.st-key-home_page_grid button p {font-size:18px;font-weight:650;color:#f4f5f7;}
 </style>""",unsafe_allow_html=True)
 logo=club_badge()
 a,b=st.columns([1,10])
@@ -154,9 +115,9 @@ def go(p):
 def logout():
     st.session_state.clear()
 
-def configured_password():
+def configured_password(setting='ADMIN_PASSWORD'):
     try:
-        value=st.secrets.get('ADMIN_PASSWORD','')
+        value=st.secrets.get(setting,'')
     except FileNotFoundError:
         return ''
     return value if isinstance(value,str) and value.strip() else ''
@@ -166,14 +127,16 @@ def authenticated(secret):
         hashlib.sha256(secret.encode()).digest()))
 
 secret=configured_password()
-signed_in=authenticated(secret)
+admin=authenticated(secret)
+viewer=configured_password('VIEWER_PASSWORD')
+signed_in=admin or authenticated(viewer)
 if not signed_in and '_admin_tag' in st.session_state:
     logout()
-if st.session_state.get('load_page') not in pages:
+if st.session_state.get('load_page') not in (*pages,'Admin'):
     go('Home')
 page=st.session_state.load_page
 with st.sidebar.container(key='report_navigation'):
-    for p,icon in {'Home':'home',**pages}.items():
+    for p,icon in {'Home':'home',**pages,'Admin':'admin_panel_settings'}.items():
         st.button(p,icon=':material/'+icon+':',key='nav_'+p,use_container_width=True,
                   type='primary' if page==p else 'secondary',on_click=go,args=(p,))
 if page=='Home':
@@ -181,22 +144,25 @@ if page=='Home':
         for col,(p,icon) in zip(st.columns(2),pages.items()):
             col.button(p,icon=':material/'+icon+':',key='launch_'+p,use_container_width=True,on_click=go,args=(p,))
     if not signed_in:
-        st.caption('Select a report to sign in with the admin password.')
+        st.caption('Select a report to sign in. Manage uploads in Admin.')
         st.stop()
-if not signed_in:
+if signed_in:
+    st.sidebar.button('Sign out',on_click=logout,icon=':material/logout:',use_container_width=True)
+if page=='Home': st.stop()
+if not signed_in or (page=='Admin' and not admin):
     st.subheader(page)
     if not secret:
         st.info('Admin access is awaiting configuration.')
         st.stop()
     with st.form('admin_login',clear_on_submit=True):
-        attempt=st.text_input('Admin password',type='password')
+        attempt=st.text_input('Admin password' if page=='Admin' else 'Staff password',type='password')
         submit=st.form_submit_button('Sign in',type='primary')
     if submit:
         now=time.monotonic()
         if now<st.session_state.get('_retry_after',0):
             st.warning('Please wait before trying again.')
-        elif hmac.compare_digest(attempt.encode(),secret.encode()):
-            st.session_state['_admin_tag']=hashlib.sha256(secret.encode()).digest()
+        elif hmac.compare_digest(attempt.encode(),secret.encode()) or (page!="Admin" and viewer and hmac.compare_digest(attempt.encode(),viewer.encode())):
+            st.session_state['_admin_tag']=hashlib.sha256(attempt.encode()).digest()
             st.session_state.pop('_failures',None)
             st.rerun()
         else:
@@ -205,25 +171,128 @@ if not signed_in:
             st.session_state['_retry_after']=now+min(60,2**min(6,failures-1))
             st.error('Incorrect password.')
     st.stop()
-st.sidebar.button('Sign out',on_click=logout,icon=':material/logout:',use_container_width=True)
-@st.cache_data
-def load(data):
-    d=pd.read_excel(io.BytesIO(data),sheet_name='Raw Data',header=1)
-    d.columns=d.columns.str.strip()
-    d=d.dropna(subset=['Name','Date']).copy(); d['Name']=d.Name.str.strip(); d['Date']=pd.to_datetime(d.Date,errors='coerce').dt.normalize(); d=d.dropna(subset=['Date'])
-    metrics=[c for c in d.columns[4:] if not c.startswith('Slump')]
-    for c in metrics: d[c]=pd.to_numeric(d[c],errors='coerce')
-    return d,metrics
-st.sidebar.divider()
-f=st.sidebar.file_uploader('Load response workbook',type=['xlsx'])
-if page=='Home': st.stop()
-if f is None: st.info('Upload your SCFC Load Response workbook to begin.'); st.stop()
-try: d,metrics=load(f.getvalue())
-except Exception as e: st.error('Unable to read workbook: '+str(e)); st.stop()
-if d.empty: st.warning('No valid records'); st.stop()
-# Aggregate repeated same-day measurements without counting them as independent baseline dates.
-daily=d.groupby(['Name','Date'],as_index=False)[metrics].mean()
+import base64
+import json
+import uuid
+from urllib.request import Request,urlopen
 from msk import MARKERS, RULES, marker_name, response_status
+
+def storage(payload=None,metadata=False):
+    url=st.secrets.get('SUPABASE_URL','').rstrip('/')
+    key=st.secrets.get('SUPABASE_SECRET_KEY','')
+    if url!='https://vnrmutaalrleemvbgwhy.supabase.co' or not key.startswith('sb_secret_'):
+        raise ValueError('Storage configuration')
+    headers={'apikey':key,'Accept':'application/json','Content-Type':'application/json','Cache-Control':'no-cache'}
+    if payload is not None:
+        if not authenticated(configured_password()):
+            raise PermissionError
+        headers['Prefer']='resolution=merge-duplicates,return=minimal'
+        query='on_conflict=singleton'
+    else:
+        query='singleton=eq.1&select=revision,filename,published_at'+('' if metadata else ',content_base64')
+    req=Request(url+'/rest/v1/msk_workbook?'+query,headers=headers,
+                data=json.dumps(payload).encode() if payload is not None else None)
+    with urlopen(req,timeout=30) as response:
+        body=response.read()
+    return (json.loads(body) or [None])[0] if body else None
+
+@st.cache_data(max_entries=4,ttl=600,show_spinner=False)
+def load(data):
+    if not data or len(data)>20*1024*1024:
+        raise ValueError
+    for header in (0,1):
+        try:
+            if data.startswith(b'PK'):
+                d=pd.read_excel(io.BytesIO(data),sheet_name='Raw Data',header=header)
+            else:
+                d=pd.read_csv(io.BytesIO(data),header=header,encoding='utf-8-sig')
+        except pd.errors.ParserError:
+            continue
+        d.columns=d.columns.str.strip()
+        if {'Name','Date'}<=set(d.columns):
+            break
+    else:
+        raise ValueError
+    if not d.columns.is_unique: raise ValueError
+    d=d.dropna(subset=['Name','Date'],how='all').copy()
+    d['Name']=d.Name.fillna('').astype(str).str.strip()
+    dates=d.Date.astype(str).str.strip()
+    iso=dates.str.match(r'^\d{4}-\d{2}-\d{2}')
+    d['Date']=pd.to_datetime(dates.where(iso),errors='coerce').fillna(
+        pd.to_datetime(dates.where(~iso),dayfirst=True,errors='coerce')).dt.normalize()
+    metrics=[c for c in d.columns if marker_name(c)]
+    for c in metrics: d[c]=pd.to_numeric(d[c],errors='coerce').replace([float('inf'),-float('inf')],float('nan'))
+    if not metrics or not d[metrics].notna().any().any() or d.Date.isna().any() or d.Name.eq('').any():
+        raise ValueError
+    for c in ['Game','Slump - Right','Slump - Left']:
+        if c not in d: d[c]=''
+    return d,metrics
+
+if page=='Admin':
+    st.header('Admin')
+    st.caption('Manage the shared file for Player Overview and Post-Match Response.')
+    if st.session_state.pop('published_ok',False):
+        st.success('Saved. Both reports now use the updated data.')
+    try:
+        current=storage(metadata=True)
+    except Exception:
+        st.error('Shared storage is unavailable. Check SUPABASE_URL and SUPABASE_SECRET_KEY in Streamlit Secrets and retry.')
+        st.stop()
+    with st.container(border=True):
+        st.subheader('Current file')
+        if current:
+            st.text(current['filename'])
+            st.caption(pd.Timestamp(current['published_at']).tz_convert('Europe/London').strftime('Published %d %b %Y at %H:%M %Z'))
+        else:
+            st.info('No file published yet.')
+    upload=st.file_uploader('Upload the complete testing history',type=['csv','xlsx'],key='upload_'+str(st.session_state.get('upload_id',0)))
+    st.caption('Use a UTF-8 CSV or the Raw Data worksheet. Include Name, Date and MSK marker columns.')
+    if upload:
+        data=upload.getvalue()
+        try:
+            preview,tests=load(data)
+        except Exception:
+            st.error('Could not validate this file. Check the headings, names, dates, numeric marker results and 20 MB size limit. The saved file is unchanged.')
+            st.stop()
+        a,b,c=st.columns(3)
+        a.metric('Players',preview.Name.nunique())
+        b.metric('Test dates',preview.Date.nunique())
+        c.metric('Latest test',preview.Date.max().strftime('%d %b %Y'))
+        st.dataframe(preview[['Name','Date']+tests].sort_values('Date',ascending=False).head(5),hide_index=True)
+        if current: st.warning('Publishing replaces the entire shared file, including earlier test dates.')
+        if st.button('Replace shared file' if current else 'Publish shared file',type='primary',key='publish_'+hashlib.sha256(data).hexdigest()):
+            revision=str(uuid.uuid4())
+            try:
+                storage({'singleton':1,'revision':revision,'filename':upload.name,
+                         'published_at':pd.Timestamp.now(tz='UTC').isoformat(),
+                         'content_base64':base64.b64encode(data).decode()})
+                if storage(metadata=True)['revision']!=revision: raise ValueError
+            except Exception:
+                st.error('Publication could not be confirmed. Reload Admin and check the current file before retrying.')
+                st.stop()
+            st.session_state.upload_id=st.session_state.get('upload_id',0)+1
+            st.session_state.published_ok=True
+            st.rerun()
+    st.stop()
+
+try:
+    current=storage(metadata=True)
+    if not current:
+        st.info('An administrator needs to publish the first file in Admin.')
+        st.stop()
+    if st.session_state.get('revision')!=current['revision']:
+        snapshot=storage()
+        content=base64.b64decode(snapshot['content_base64'],validate=True)
+        load(content)
+        st.session_state.update(revision=snapshot['revision'],content=content)
+        for k in ('full_squad_key','full_squad_pdf'): st.session_state.pop(k,None)
+    f=io.BytesIO(st.session_state.content)
+    d,metrics=load(f.getvalue())
+except Exception:
+    st.error('Unable to load the shared file. Ask the admin to check shared storage.')
+    st.stop()
+st.sidebar.button('Refresh reports',icon=':material/refresh:',use_container_width=True)
+daily=d.groupby(['Name','Date'],as_index=False)[metrics].mean()
 
 @st.cache_data(ttl=1800,show_spinner=False)
 def mens_results(season):
@@ -908,3 +977,4 @@ if page=='Post-Match Response':
     summary(review)
     frame=review
     show(frame); st.subheader('Slump findings');st.dataframe(d.loc[d.Date==day,['Name','Game','Slump - Right','Slump - Left']],hide_index=True)
+
