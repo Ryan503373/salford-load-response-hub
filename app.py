@@ -313,42 +313,30 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
 
     opponent_name=fixture if fixture is not None else resolve(raw,day,[])[0]
     opposition=image('club_badges',badge if badge is not None else badge_key(opponent_name))
+    W,H=landscape(A4)
+    c.setPageSize((W,H))
     box(0,0,W,H,'#0d141e')
     box(0,H-7,W,7,orange)
     centre(W/2,H-50,'SALFORD CITY FC    /    PERFORMANCE DEPARTMENT',10,orange)
     centre(W/2,H-106,'Post-Match Load Response',33)
     centre(W/2,H-137,pd.Timestamp(day).strftime('%d %B %Y'),15,grey)
-    box(32,H-364,W-64,198,'#172331')
-    centre(W/2,H-191,'LAST FIXTURE'+('   /   '+fixture_date.upper() if fixture_date else ''),9,orange)
+    box(32,H-466,W-64,284,'#172331')
+    centre(W/2,H-218,'LAST FIXTURE'+('   /   '+fixture_date.upper() if fixture_date else ''),9,orange)
     for cx,club,crest in [(W*.29,'Salford City',logo),(W*.71,opponent_name or 'Opponent unavailable',opposition)]:
-        cy=H-260
+        cy=H-319
         if crest:
             c.setFillColor(colors.HexColor('#f5f7fa'))
-            c.circle(cx,cy,54,fill=1,stroke=0)
-            c.drawImage(ImageReader(io.BytesIO(crest)),cx-46,cy-46,92,92,preserveAspectRatio=True,mask='auto')
+            c.circle(cx,cy,75,fill=1,stroke=0)
+            c.drawImage(ImageReader(io.BytesIO(crest)),cx-64,cy-64,128,128,preserveAspectRatio=True,mask='auto')
         else:
             centre(cx,cy-7,''.join(w[0] for w in club.split()[:3]).upper() if opponent_name else '—',24,grey)
-        centre(cx,H-342,club,16,white,205)
-    centre(W/2,H-266,'VS',15,orange)
-    txt(34,H-401,'PLAYERS TESTED',11,orange,True)
-    centre(W-65,H-401,str(len(names)),13)
-    box(34,H-414,W-68,1,'#364454')
-    cols=min(6,len(names))
-    count=math.ceil(len(names)/cols)
-    pitch=min(129,353/count)
-    radius=min(33,pitch*.31)
-    for i,name in enumerate(names):
-        row,j=divmod(i,cols)
-        width=(W-72)/6
-        cx=W/2+(j-(min(cols,len(names)-row*cols)-1)/2)*width
-        cy=H-429-row*pitch-radius
-        avatar(name,cx,cy,radius)
-        centre(cx,cy-radius-13,name,min(9,pitch*.16),white,width-4)
+        centre(cx,H-433,club,20,white,284)
+    centre(W/2,H-325,'VS',15,orange)
     box(34,44,W-68,1,'#364454')
     txt(34,25,'CONFIDENTIAL    /    MSK MONITORING',8,grey,True)
     c.showPage()
     W=max(landscape(A4)[0],200+len(gs)*91)
-    H=max(landscape(A4)[1],246+len(names)*17)
+    H=max(landscape(A4)[1],246+len(names)*24)
     c.setPageSize((W,H))
     header('MSK RESPONSE  /  SQUAD',date+'   |   Results shown as left / right. The larger drop sets the cell colour.')
     reds=sum(bool(ranks[n][0]) for n in names)
@@ -374,7 +362,8 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
         y=H-173-(i+1)*rh
         bg=['#151c25','#1b2633'][i%2]
         box(28,y,W-56,rh-1,bg)
-        fit(39,y+rh/2-3,n,124,10,white,True)
+        avatar(n,49,y+(rh-1)/2,min(12,(rh-5)/2))
+        fit(67,y+rh/2-3.5,n,99,10,white,True)
         if notes[n]: box(28,y,3,rh-1,palette[2 if ranks[n][0] else 1])
         for j,ms in enumerate(gs):
             entries={sides[m]:val(v)+('*' if pd.notna(v) and pd.isna(z) else '') for m in ms for v,z,_ in [scores[n,m]]}
@@ -391,20 +380,21 @@ def full_squad_pdf(daily, raw, metrics, day, logo, fixture=None, badge=None, fix
     txt(30,42,'Drops vs each limb’s earlier season average.    —  No result on review date      *  No earlier result for this limb.    Colour reflects the largest drop with a baseline.',8,grey)
     c.showPage()
     W,H=A4
-    comments=[(n,simpleSplit(' '.join(t for _,t in notes[n]),'Helvetica',9,W-82)) for n in flagged]
-    H=max(H,177+sum(36+12*len(lines) for _,lines in comments))
+    comments=[(n,simpleSplit(' '.join(t for _,t in notes[n]),'Helvetica',9,W-129)) for n in flagged]
+    H=max(H,177+sum(47+12*len(lines) for _,lines in comments))
     c.setPageSize((W,H))
     header('PLAYERS TO REVIEW',date+'   |   Automated comments based on each player’s earlier testing dates')
     y=H-95
     if not comments: txt(32,y-18,'No measured drops reached the review threshold.',11,white,True)
     for n,lines in comments:
-        height=29+12*len(lines)
+        height=40+12*len(lines)
         box(28,y-height,W-56,height,'#192431')
         level=2 if ranks[n][0] else 1
         box(28,y-height,4,height,palette[level])
-        fit(41,y-15,n,W-175,11,white,True)
-        txt(W-89,y-15,status(n),9,'#ff8188' if level==2 else palette[1],True)
-        for i,line in enumerate(lines): txt(41,y-30-12*i,line,9)
+        avatar(n,60,y-height/2,19)
+        fit(88,y-20,n,W-190,11,white,True)
+        txt(W-89,y-20,status(n),9,'#ff8188' if level==2 else palette[1],True)
+        for i,line in enumerate(lines): txt(88,y-36-12*i,line,9)
         y-=height+7
     unavailable=sum(all(pd.isna(scores[n,m][1]) for m in metrics) for n in names)
     txt(30,55,f'Players without comparable results: {unavailable}. Missing tests cannot trigger a flag.',8,grey)
@@ -564,7 +554,7 @@ if page in ['Overview','Longitudinal Trends','Squad Monitoring','Player Analysis
             if not badge: st.caption('Badge unavailable. Use the override to select one.')
         else:
             st.info('No confirmed match found. You can select an opponent using the override.')
-        report_key=('msk-v7',digest,str(day),fixture,badge,fixture_date)
+        report_key=('msk-v8',digest,str(day),fixture,badge,fixture_date)
         if st.button('Generate MSK response PDF',key='generate_full_squad'):
             try:
                 with st.spinner('Building squad report...'):
